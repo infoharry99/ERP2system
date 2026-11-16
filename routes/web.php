@@ -96,8 +96,131 @@ Route::middleware('auth')->group(function (): void {
         Route::get('/clear-cache', function () {
             return redirect('/clear-cache');
         })->name('clear-cache');
+
+        // Database Migration & Seed helpers inside admin group
+        Route::get('/migrate', function () {
+            return redirect('/migrate');
+        })->name('migrate');
+        Route::get('/migrate-seed', function () {
+            return redirect('/migrate-seed');
+        })->name('migrate-seed');
     });
 });
+
+// Database Migration & Seeding Helper Routes
+Route::get('/migrate', function (\Illuminate\Http\Request $request) {
+    return handleDatabaseMigrationAndSeeding($request->boolean('seed', false));
+});
+
+Route::get('/migrate-seed', function () {
+    return handleDatabaseMigrationAndSeeding(true);
+});
+
+if (!function_exists('handleDatabaseMigrationAndSeeding')) {
+    function handleDatabaseMigrationAndSeeding(bool $withSeed = false): \Illuminate\Http\Response
+    {
+    $results = [];
+    $isSuccess = true;
+
+    try {
+        \Illuminate\Support\Facades\Artisan::call('migrate', ['--force' => true]);
+        $migrateOutput = trim(\Illuminate\Support\Facades\Artisan::output());
+        $results[] = [
+            'title' => 'Database Migration (php artisan migrate --force)',
+            'output' => $migrateOutput ?: 'Database schema is up to date. No pending migrations.',
+            'status' => 'success',
+        ];
+    } catch (\Throwable $e) {
+        $isSuccess = false;
+        $results[] = [
+            'title' => 'Database Migration Failed',
+            'output' => $e->getMessage(),
+            'status' => 'error',
+        ];
+    }
+
+    if ($withSeed && $isSuccess) {
+        try {
+            \Illuminate\Support\Facades\Artisan::call('db:seed', ['--force' => true]);
+            $seedOutput = trim(\Illuminate\Support\Facades\Artisan::output());
+            $results[] = [
+                'title' => 'Database Seeding (php artisan db:seed --force)',
+                'output' => $seedOutput ?: 'Database seeded successfully. Default admin account prepared.',
+                'status' => 'success',
+            ];
+        } catch (\Throwable $e) {
+            $results[] = [
+                'title' => 'Database Seeding Failed',
+                'output' => $e->getMessage(),
+                'status' => 'error',
+            ];
+        }
+    }
+
+    $tables = [];
+    try {
+        $tables = \Illuminate\Support\Facades\Schema::getTableListing();
+    } catch (\Throwable $e) {
+        // ignore table listing failure
+    }
+
+    $themeColor = $isSuccess ? '#059669' : '#dc2626';
+    $statusHeading = $isSuccess
+        ? ($withSeed ? 'Database Migration &amp; Seeding Complete!' : 'Database Migration Complete!')
+        : 'Database Migration Failed!';
+
+    $html = '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">'
+        . '<meta name="viewport" content="width=device-width, initial-scale=1">'
+        . '<title>' . strip_tags($statusHeading) . '</title>'
+        . '<link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">'
+        . '<link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/all.min.css" rel="stylesheet">'
+        . '<style>body { background:#f8fafc; font-family:system-ui, -apple-system, sans-serif; padding:30px 15px; } .card { border-radius:12px; border:1px solid #e2e8f0; }</style>'
+        . '</head><body>'
+        . '<div class="container" style="max-width: 860px;">'
+        . '<div class="card shadow-sm p-4 mb-4">'
+        . '<div class="d-flex align-items-center gap-3 mb-3">'
+        . '<div class="rounded-circle d-flex align-items-center justify-content-center text-white" style="width:48px;height:48px;background:' . $themeColor . ';font-size:1.4rem;">'
+        . ($isSuccess ? '<i class="fa-solid fa-check"></i>' : '<i class="fa-solid fa-triangle-exclamation"></i>')
+        . '</div>'
+        . '<div>'
+        . '<h3 class="fw-bold mb-0" style="color:#0f172a;">' . $statusHeading . '</h3>'
+        . '<p class="text-muted small mb-0">BI Manager Platform Database Automation</p>'
+        . '</div>'
+        . '</div>';
+
+    foreach ($results as $res) {
+        $bg = $res['status'] === 'success' ? '#f0fdf4' : '#fef2f2';
+        $border = $res['status'] === 'success' ? '#bbf7d0' : '#fecaca';
+        $text = $res['status'] === 'success' ? '#166534' : '#991b1b';
+        $html .= '<div class="p-3 mb-3 rounded" style="background:' . $bg . ';border:1px solid ' . $border . ';">'
+            . '<h6 class="fw-bold mb-1" style="color:' . $text . ';">' . htmlspecialchars($res['title']) . '</h6>'
+            . '<pre class="mb-0" style="font-size:0.82rem;white-space:pre-wrap;color:#1e293b;">' . htmlspecialchars($res['output']) . '</pre>'
+            . '</div>';
+    }
+
+    if (!empty($tables)) {
+        $html .= '<div class="mb-3"><span class="fw-bold small text-muted text-uppercase">Existing Database Tables (' . count($tables) . '):</span>'
+            . '<div class="d-flex flex-wrap gap-1 mt-2">'
+            . implode('', array_map(fn($t) => '<span class="badge bg-light text-dark border">' . htmlspecialchars($t) . '</span>', $tables))
+            . '</div></div>';
+    }
+
+    $html .= '<div class="p-3 rounded bg-light border mb-4" style="font-size:0.85rem;">'
+        . '<strong>Default Admin Credentials:</strong><br>'
+        . 'Email: <code>admin@company.com</code><br>'
+        . 'Password: <code>password</code>'
+        . '</div>';
+
+    $html .= '<div class="d-flex flex-wrap gap-2">'
+        . '<a href="/login" class="btn btn-primary px-3" style="border-radius:8px;"><i class="fa-solid fa-right-to-bracket me-1"></i> Go to Login</a>'
+        . '<a href="/bi-manager/dashboard" class="btn btn-outline-secondary px-3" style="border-radius:8px;"><i class="fa-solid fa-gauge me-1"></i> Go to Dashboard</a>'
+        . '<a href="/migrate-seed" class="btn btn-outline-primary px-3" style="border-radius:8px;"><i class="fa-solid fa-seedling me-1"></i> Re-Run Migrate &amp; Seed</a>'
+        . '</div>'
+        . '</div></div></body></html>';
+
+    return response($html);
+    }
+}
 
 // Emergency Cache Clear & Diagnostic Route
 Route::get('/clear-cache', function () {

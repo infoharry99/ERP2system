@@ -912,4 +912,18 @@ class ShipmentLeadTest extends TestCase
             ->get(route('shipment-leads.customer-reports.show', ['email' => 'nonexistent@nowhere.com']))
             ->assertRedirect(route('shipment-leads.customer-reports.index'));
     }
+
+    public function test_database_migration_and_seed_web_routes(): void
+    {
+        // 1. Web migration route
+        $migrateResponse = $this->get('/migrate');
+        $migrateResponse->assertStatus(200);
+        $migrateResponse->assertSee('Database Migration');
+
+        // 2. Web migration with seed route
+        $seedResponse = $this->get('/migrate-seed');
+        $seedResponse->assertStatus(200);
+        $seedResponse->assertSee('Database Migration &amp; Seeding Complete!', false);
+        $seedResponse->assertSee('admin@company.com');
+    }
 }
