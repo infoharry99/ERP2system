@@ -8,6 +8,14 @@ use Illuminate\Support\Facades\Log;
 
 class ReplyDetectionService
 {
+    protected const STAGE_ORDER = [
+        Lead::STAGE_RFQ => 1,
+        Lead::STAGE_QUOTATION_SHARING => 2,
+        Lead::STAGE_QUOTATION_APPROVAL => 3,
+        Lead::STAGE_ORDER_CONFIRMATION => 4,
+        Lead::STAGE_ORDER_UPDATES => 5,
+    ];
+
     public function processOutgoingReply(Email $outgoingEmail): bool
     {
         if ($outgoingEmail->direction !== 'outgoing') {
@@ -15,6 +23,32 @@ class ReplyDetectionService
         }
 
         $matchedLead = null;
+
+        $resolveLeadFromIncoming = function (?Email $incomingEmail): ?Lead {
+            if (!$incomingEmail) {
+                return null;
+            }
+            if ($incomingEmail->lead) {
+                return $incomingEmail->lead;
+            }
+            $norm = $this->normalizeSubject($incomingEmail->subject);
+            $sender = strtolower(trim((string) $incomingEmail->from_email));
+            if ($norm !== '') {
+                $bySubject = Lead::get()->first(function ($lead) use ($norm) {
+                    return $this->normalizeSubject($lead->email_subject) === $norm;
+                });
+                if ($bySubject) {
+                    return $bySubject;
+                }
+            }
+            if ($sender !== '' && preg_match('/\b(RFQ[\-_][A-Z0-9\-\/]{2,30}|QGLT\d{4,12})\b/i', (string) $incomingEmail->subject, $m)) {
+                $ref = strtoupper(trim($m[1]));
+                return Lead::whereRaw('LOWER(customer_email) = ?', [$sender])
+                    ->where('rfq_reference', $ref)
+                    ->first();
+            }
+            return null;
+        };
 
         // 1. Primary Match: In-Reply-To header
         if (!empty($outgoingEmail->in_reply_to)) {
@@ -25,9 +59,7 @@ class ReplyDetectionService
                       ->orWhere('message_id', '<' . $inReplyTo . '>');
                 })->first();
 
-            if ($incomingEmail && $incomingEmail->lead) {
-                $matchedLead = $incomingEmail->lead;
-            }
+            $matchedLead = $resolveLeadFromIncoming($incomingEmail);
         }
 
         // 2. Secondary Match: References header
@@ -35,7 +67,9 @@ class ReplyDetectionService
             $refTokens = preg_split('/\s+/', $outgoingEmail->references);
             foreach ($refTokens as $token) {
                 $cleanToken = trim($token, '<> ');
-                if (empty($cleanToken)) continue;
+                if (empty($cleanToken)) {
+                    continue;
+                }
 
                 $incomingEmail = Email::where('direction', 'incoming')
                     ->where(function ($q) use ($cleanToken) {
@@ -43,35 +77,42 @@ class ReplyDetectionService
                           ->orWhere('message_id', '<' . $cleanToken . '>');
                     })->first();
 
-                if ($incomingEmail && $incomingEmail->lead) {
-                    $matchedLead = $incomingEmail->lead;
+                $matchedLead = $resolveLeadFromIncoming($incomingEmail);
+                if ($matchedLead) {
                     break;
                 }
             }
         }
 
-        // 3. Fallback Match: Recipient Email + Normalized Subject
+        // 3. Fallback Match: Recipient Email + Normalized Subject or RFQ Reference
         if (!$matchedLead && !empty($outgoingEmail->to_email)) {
             $targetEmail = strtolower(trim($outgoingEmail->to_email));
             $normSubject = $this->normalizeSubject($outgoingEmail->subject);
 
-            $matchedLead = Lead::whereRaw('LOWER(customer_email) = ?', [$targetEmail])
-                ->get()
-                ->first(function ($lead) use ($normSubject) {
-                    return $this->normalizeSubject($lead->email_subject) === $normSubject;
-                });
+            $candidates = Lead::whereRaw('LOWER(customer_email) = ?', [$targetEmail])->get();
+            $matchedLead = $candidates->first(function ($lead) use ($normSubject) {
+                return $this->normalizeSubject($lead->email_subject) === $normSubject;
+            });
+
+            if (!$matchedLead && preg_match('/\b(RFQ[\-_][A-Z0-9\-\/]{2,30}|QGLT\d{4,12})\b/i', (string) $outgoingEmail->subject, $m)) {
+                $ref = strtoupper(trim($m[1]));
+                $matchedLead = $candidates->first(fn($lead) => strtoupper((string) $lead->rfq_reference) === $ref);
+            }
         }
 
         if ($matchedLead) {
-            $outgoingStage = Lead::detectSubjectStage($outgoingEmail->subject);
-            $newLeadStatus = $matchedLead->lead_status;
+            $bodyText = $outgoingEmail->body_text ?: strip_tags($outgoingEmail->body_html ?? '');
+            $outgoingStage = Lead::detectBusinessStage($outgoingEmail->subject, $bodyText, 'outgoing');
+            $currentStage = Lead::normalizeStageKey($matchedLead->lead_status);
 
-            if ($outgoingStage === 'final_lead') {
-                $newLeadStatus = 'final_lead';
-            } elseif ($outgoingStage === 'quotation_sent') {
-                $newLeadStatus = 'quotation_sent';
-            } elseif (in_array($matchedLead->lead_status, ['new', 'not_replied'])) {
-                $newLeadStatus = 'replied';
+            $currentRank = self::STAGE_ORDER[$currentStage] ?? 0;
+            $outgoingRank = self::STAGE_ORDER[$outgoingStage] ?? 0;
+
+            $newLeadStatus = ($outgoingRank > $currentRank) ? $outgoingStage : $currentStage;
+
+            // Default outgoing reply to an RFQ advances at least to Quotation Sharing when offering a quote
+            if ($currentStage === Lead::STAGE_RFQ && $outgoingStage === Lead::STAGE_RFQ) {
+                $newLeadStatus = Lead::STAGE_QUOTATION_SHARING;
             }
 
             $updateData = [
@@ -82,13 +123,13 @@ class ReplyDetectionService
                 'lead_status' => $newLeadStatus,
             ];
 
-            if ($outgoingStage !== 'new' && !empty($outgoingEmail->subject)) {
+            if (!empty($outgoingEmail->subject) && $outgoingRank >= $currentRank) {
                 $updateData['email_subject'] = $outgoingEmail->subject;
             }
 
             $matchedLead->update($updateData);
 
-            Log::info("Detected Reply for Lead ID #{$matchedLead->id} from Outgoing Email ID #{$outgoingEmail->id}");
+            Log::info("Detected Outgoing Reply for BI Lead ID #{$matchedLead->id} -> Stage: {$newLeadStatus}");
             return true;
         }
 

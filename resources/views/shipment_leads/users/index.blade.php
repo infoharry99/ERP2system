@@ -10,7 +10,7 @@
             Team Users & Sales Reps
         </h6>
         <p class="text-muted m-0" style="font-size: 0.78rem;">
-            Manage team members authorized to access and handle shipment leads.
+            Manage team members authorized to access and handle BI Manager RFQs and orders.
         </p>
     </div>
     <a href="{{ route('shipment-leads.users.create') }}" class="btn btn-primary btn-sm px-3" style="border-radius: 8px; font-size: 0.8125rem; font-weight: 600;">

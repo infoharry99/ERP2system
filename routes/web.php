@@ -12,7 +12,7 @@ use App\Http\Controllers\ShipmentLead\LeadController;
 use App\Http\Controllers\ShipmentLead\UserManagementController;
 use Illuminate\Support\Facades\Route;
 
-// Public Home Page: shows live inquiry volume and response status without requiring login
+// Public Home Page: shows live BI Manager RFQ & order interaction overview without requiring login
 Route::get('/', [HomeController::class, 'index'])->name('home');
 Route::get('/home', [HomeController::class, 'index']);
 
@@ -22,12 +22,16 @@ Route::middleware('guest')->group(function (): void {
     Route::post('/login', [AuthController::class, 'login']);
 });
 
-// Authenticated Admin Routes
+// Backward-compatible redirect from legacy /shipment-leads URLs to /bi-manager
+Route::get('/shipment-leads', fn () => redirect('/bi-manager'));
+Route::get('/shipment-leads/{any}', fn (string $any) => redirect('/bi-manager/' . $any))->where('any', '.*');
+
+// Authenticated Admin Routes — BI Manager
 Route::middleware('auth')->group(function (): void {
     Route::post('/logout', [AuthController::class, 'logout'])->name('logout');
 
-    // ── Shipment Lead Management System ──
-    Route::prefix('shipment-leads')->name('shipment-leads.')->group(function (): void {
+    // ── BI Manager: RFQ, Quotation & Order Interaction Platform ──
+    Route::prefix('bi-manager')->name('shipment-leads.')->group(function (): void {
         Route::get('/', [DashboardController::class, 'index'])->name('dashboard');
         Route::get('/dashboard', [DashboardController::class, 'index'])->name('dashboard.index');
 
@@ -40,7 +44,7 @@ Route::middleware('auth')->group(function (): void {
         Route::put('/accounts/{id}', [EmailAccountController::class, 'update'])->name('accounts.update')->whereNumber('id');
         Route::delete('/accounts/{id}', [EmailAccountController::class, 'destroy'])->name('accounts.destroy')->whereNumber('id');
 
-        // Excluded Domains Management (Lead Blacklist)
+        // Excluded Domains Management
         Route::get('/excluded-domains', [ExcludedDomainController::class, 'index'])->name('excluded-domains.index');
         Route::post('/excluded-domains', [ExcludedDomainController::class, 'store'])->name('excluded-domains.store');
         Route::patch('/excluded-domains/{id}/toggle', [ExcludedDomainController::class, 'toggle'])->name('excluded-domains.toggle')->whereNumber('id');
@@ -54,7 +58,7 @@ Route::middleware('auth')->group(function (): void {
         Route::delete('/excluded-keywords/{id}', [ExcludedKeywordController::class, 'destroy'])->name('excluded-keywords.destroy')->whereNumber('id');
         Route::post('/excluded-keywords/prune', [ExcludedKeywordController::class, 'pruneLeads'])->name('excluded-keywords.prune');
 
-        // Leads Management
+        // RFQs, Quotations & Orders Management
         Route::get('/leads', [LeadController::class, 'index'])->name('leads.index');
         Route::get('/leads/{id}', [LeadController::class, 'show'])->name('leads.show')->whereNumber('id');
         Route::patch('/leads/{id}/status', [LeadController::class, 'updateStatus'])->name('leads.update-status')->whereNumber('id');
@@ -63,7 +67,12 @@ Route::middleware('auth')->group(function (): void {
         Route::patch('/leads/{id}/extracted', [LeadController::class, 'updateExtracted'])->name('leads.update-extracted')->whereNumber('id');
         Route::delete('/leads/{id}/mark-not-lead', [LeadController::class, 'markNotLead'])->name('leads.mark-not-lead')->whereNumber('id');
 
-        // Customer-Wise Lead Reports
+        // Vendor Quotation Comparison on an RFQ
+        Route::post('/leads/{id}/vendor-quotes', [LeadController::class, 'storeVendorQuote'])->name('leads.vendor-quotes.store')->whereNumber('id');
+        Route::patch('/leads/{leadId}/vendor-quotes/{quoteId}/select', [LeadController::class, 'selectVendorQuote'])->name('leads.vendor-quotes.select')->whereNumber(['leadId', 'quoteId']);
+        Route::delete('/leads/{leadId}/vendor-quotes/{quoteId}', [LeadController::class, 'destroyVendorQuote'])->name('leads.vendor-quotes.destroy')->whereNumber(['leadId', 'quoteId']);
+
+        // Buyer / Vendor Interaction Reports
         Route::get('/customer-reports', [CustomerReportController::class, 'index'])->name('customer-reports.index');
         Route::get('/customer-reports/show', [CustomerReportController::class, 'show'])->name('customer-reports.show');
 
@@ -108,7 +117,6 @@ Route::get('/clear-cache', function () {
         $results[] = 'Artisan cache:clear error: ' . $e->getMessage();
     }
 
-    // Force delete all cached blade templates
     $viewPath = storage_path('framework/views');
     $deletedFiles = 0;
     if (is_dir($viewPath)) {
@@ -121,53 +129,37 @@ Route::get('/clear-cache', function () {
     }
     $results[] = "Manually deleted {$deletedFiles} compiled view files from storage/framework/views.";
 
-    // Reset OPcache if active
     if (function_exists('opcache_reset')) {
         $op = @opcache_reset();
         $results[] = 'OPcache reset: ' . ($op ? 'success' : 'failed/disabled');
     }
 
-    // Deduplicate any existing leads with identical email subjects
     try {
         $dedupCount = app(\App\Services\Lead\LeadService::class)->deduplicateExistingLeads();
-        $results[] = "Deduplication: Merged and removed {$dedupCount} duplicate lead(s) with identical email subjects.";
+        $results[] = "Deduplication: Merged and removed {$dedupCount} duplicate interaction(s) with identical subjects.";
     } catch (\Throwable $e) {
         $results[] = 'Deduplication notice: ' . $e->getMessage();
     }
 
-    // Prune false-positive non-inquiry leads (internal, payment, billing, membership, reports)
     try {
         $pruneCount = app(\App\Services\Lead\LeadService::class)->pruneNonLeads();
-        $results[] = "Pruning: Removed {$pruneCount} non-inquiry lead(s) (internal emails, payment reminders, membership renewals, reports).";
+        $results[] = "Pruning: Removed {$pruneCount} non-business email(s).";
     } catch (\Throwable $e) {
         $results[] = 'Pruning notice: ' . $e->getMessage();
     }
 
-    // Sync/backfill lead stages based on subject codes (Stage 1: New, Stage 2: QGLT = Quotation Sent, Stage 3: QGLT+GLT = Final Lead, excluding GLTEXO)
     try {
         $leadService = app(\App\Services\Lead\LeadService::class);
         $stageUpdated = $leadService->syncAllLeadStages();
         $totalLeads = \App\Models\ShipmentLead\Lead::count();
-        $results[] = "Lead Stages: Evaluated {$totalLeads} lead(s). Updated {$stageUpdated} lead stage(s) (moved QGLT to Quotations and QGLT+GLT to Final Leads).";
+        $results[] = "BI Manager Stages: Evaluated {$totalLeads} interaction(s). Updated {$stageUpdated} stage(s) across RFQ, Quotation Sharing, Quotation Approval, Order Confirmation, and Order Updates.";
     } catch (\Throwable $e) {
         $results[] = 'Stage evaluation notice: ' . $e->getMessage();
     }
 
-    // Check actual content of index.blade.php
-    $indexPath = resource_path('views/shipment_leads/leads/index.blade.php');
-    $indexContentSnippet = 'File not found';
-    if (file_exists($indexPath)) {
-        $lines = file($indexPath);
-        $headerLine = isset($lines[72]) ? trim($lines[72]) : 'Line 73 not found';
-        $indexContentSnippet = htmlspecialchars($headerLine);
-    }
-
     return response('<html><body style="font-family:sans-serif;padding:30px;line-height:1.6;">'
-        . '<h2>Cache Cleared Successfully!</h2>'
+        . '<h2>BI Manager Cache &amp; Stage Sync Complete!</h2>'
         . '<ul>' . implode('', array_map(fn($r) => "<li>{$r}</li>", $results)) . '</ul>'
-        . '<h3>Current File Header Check:</h3>'
-        . '<pre style="background:#f4f4f4;padding:12px;border:1px solid #ccc;">' . $indexContentSnippet . '</pre>'
-        . '<p><a href="/shipment-leads/leads" style="display:inline-block;padding:10px 20px;background:#0d6efd;color:#fff;text-decoration:none;border-radius:5px;">Go back to Shipment Leads</a></p>'
+        . '<p><a href="' . route('shipment-leads.leads.index') . '" style="display:inline-block;padding:10px 20px;background:#0284c7;color:#fff;text-decoration:none;border-radius:5px;">Go back to BI Manager RFQs</a></p>'
         . '</body></html>');
 });
-

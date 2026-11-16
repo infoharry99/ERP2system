@@ -22,7 +22,7 @@ class OpenAiLeadExtractionService
     }
 
     /**
-     * Use OpenAI API to classify incoming email and extract structured shipment details.
+     * Use OpenAI API to classify incoming/outgoing B2B email for BI Manager and extract RFQ/Quotation/Order details.
      */
     public function extract(string $subject, string $bodyText, ?string $fromName = null, ?string $fromEmail = null): ?array
     {
@@ -31,38 +31,54 @@ class OpenAiLeadExtractionService
         }
 
         $systemPrompt = <<<PROMPT
-You are an expert Freight & Logistics AI Assistant specializing in analyzing incoming logistics emails for a freight forwarding CRM.
+You are an expert B2B Procurement & RFQ Interaction AI Assistant for "BI Manager", a platform simplifying RFQ management, vendor quotation comparison, approvals, and order lifecycle tracking between buyers and vendors.
 
 YOUR TASK:
-1. Determine if the email is a GENUINE FREIGHT / SHIPMENT INQUIRY (RFQ, rate request, ocean/air/road freight quote request, ex-works pickup inquiry, container pricing).
-2. If it is NOT a freight inquiry (e.g., general discussion, spam, bounce notification, newsletter, out-of-office, test email, non-shipment message), set "is_shipment_lead": false.
-3. Extract all logistics parameters cleanly into the exact JSON format specified.
+1. Determine if the email is a GENUINE BI MANAGER BUSINESS INTERACTION across any of the 5 stages:
+   - "rfq": RFQ (Request for Quotation) — email requesting product/service pricing, part numbers, OEMs, quantities, closing dates.
+   - "quotation_sharing": Quotation Sharing — sending or receiving a quotation / price offer / commercial proposal.
+   - "quotation_approval": Quotation Approval — confirming acceptance/approval of a quotation.
+   - "order_confirmation": Final Order Confirmation — Purchase Order (PO) confirmation sent to suppliers or Sales Order (SO) confirmation sent to customers.
+   - "order_updates": Order Updates — order processing, dispatch, delivery tracking, or payment-related emails.
+2. If it is NOT a business interaction (e.g. spam, bounce notification, newsletter, marketing blast, out-of-office, password reset, test email), set "is_shipment_lead": false.
+3. Extract all structured procurement/order parameters cleanly into JSON.
 
 OUTPUT REQUIREMENTS:
 Return ONLY valid JSON matching this schema:
 {
   "is_shipment_lead": true or false,
+  "stage": "rfq" | "quotation_sharing" | "quotation_approval" | "order_confirmation" | "order_updates",
   "confidence_score": float between 0.0 and 1.0,
   "reason": "Short explanation for classification",
-  "ai_summary": "3 concise bullet points (starting with •) covering: 1. Mode & Commodity, 2. Route (Origin to Destination & Terms), 3. Equipment, Weight & Special requirements.",
-  "customer_name": "Sender name or null",
+  "ai_summary": "3 concise bullet points (starting with •) covering: 1. Stage & Product/Part summary, 2. OEM/Manufacturer, Part Numbers & Quantities, 3. Closing Date, Delivery Terms & Mandatory Requirements.",
+  "customer_name": "Contact person name or null",
   "customer_phone": "Phone number or null",
-  "company_name": "Company name or null",
-  "shipment_type": "sea_fcl" | "sea_lcl" | "air_freight" | "road_freight" | "reefer" | "express" | "general",
-  "incoterms": "EXW" | "FOB" | "CIF" | "DDP" | "DAP" | "CFR" | "FCA" | "DTP" or null,
-  "origin": "Origin location/city/country or null",
-  "destination": "Destination location/city/country or null",
-  "pol": "Port of Loading / AOL or null",
-  "pod": "Port of Discharge / AOD or null",
-  "pickup_address": "Exact pickup address or null",
-  "delivery_address": "Exact delivery address or null",
-  "commodity": "Commodity description or null",
-  "weight": "Gross weight or null",
-  "dimensions": "Dimensions or null",
-  "quantity": "Quantity/cases/boxes or null",
-  "pallets": "Pallet count/specs or null",
-  "container_type": "Equipment required (e.g. 1x20 GP, 1x20 Reefer, 40 HC) or null",
-  "shipment_date": "Cargo readiness date or null"
+  "company_name": "Buyer or vendor company name or null",
+  "shipment_type": "electrical" | "mechanical" | "instrumentation" | "safety_fire" | "industrial_spares" | "services" | "general",
+  "rfq_reference": "RFQ reference number or null",
+  "po_number": "Purchase Order number or null",
+  "so_number": "Sales Order number or null",
+  "project_name": "Project name or null",
+  "closing_date": "Quote closing date / deadline or null",
+  "delivery_location": "Delivery country/city/address or null",
+  "incoterms": "EXW, DDP, CIF, FOB, etc. or null",
+  "payment_terms": "Payment terms or null",
+  "lead_time": "Lead time or null",
+  "manufacturer": "Primary manufacturer / OEM(s) or null",
+  "part_number": "Primary part number(s) or null",
+  "quantity": "Total or summary quantity or null",
+  "quoted_amount": "Total quoted/order amount if present or null",
+  "mandatory_requirements": "Comma-separated mandatory requirements (e.g. Certificate of Conformity, Datasheets, Country of Origin, Warranty) or null",
+  "line_items": [
+    {
+      "item_no": "1",
+      "description": "Concise item description",
+      "part_number": "Part number or null",
+      "manufacturer": "Manufacturer/OEM or null",
+      "quantity": "Qty or null",
+      "uom": "Unit of measure (EA, Piece, etc.) or null"
+    }
+  ]
 }
 PROMPT;
 
@@ -87,14 +103,14 @@ PROMPT;
                 $decoded = json_decode($content, true);
 
                 if (is_array($decoded)) {
-                    Log::info("OpenAI Lead Extraction Successful. Classification: " . ($decoded['is_shipment_lead'] ? 'GENUINE LEAD' : 'NORMAL EMAIL'));
+                    Log::info("OpenAI BI Manager Extraction Successful. Classification: " . (!empty($decoded['is_shipment_lead']) ? 'BUSINESS INTERACTION' : 'NON-BUSINESS EMAIL'));
                     return $decoded;
                 }
             } else {
                 Log::warning("OpenAI API response error: " . $response->body());
             }
         } catch (\Exception $e) {
-            Log::error("OpenAI Lead Extraction Exception: " . $e->getMessage());
+            Log::error("OpenAI BI Manager Extraction Exception: " . $e->getMessage());
         }
 
         return null;

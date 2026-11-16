@@ -4,18 +4,14 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="csrf-token" content="{{ csrf_token() }}">
-    <title>@yield('title', 'Shipment Lead Management') - Globetrotters Logistics</title>
+    <title>@yield('title', 'BI Manager') - RFQ &amp; Order Platform</title>
 
-    <!-- Google Fonts: Plus Jakarta Sans & Playfair Display -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,600;0,700;1,600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 
-    <!-- Bootstrap 5 CSS -->
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
-    <!-- FontAwesome Icons -->
     <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/all.min.css" rel="stylesheet">
-    <!-- Chart.js -->
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
 
     <style>
@@ -48,13 +44,7 @@
             color: #0f172a;
             letter-spacing: -0.2px;
         }
-        .brand-heading {
-            font-family: 'Plus Jakarta Sans', sans-serif;
-            font-weight: 700;
-            color: var(--gt-text-dark);
-        }
 
-        /* Buttons */
         .btn-primary {
             background-color: var(--gt-primary) !important;
             border-color: var(--gt-primary) !important;
@@ -71,12 +61,12 @@
             box-shadow: 0 4px 8px rgba(3, 105, 161, 0.3);
         }
 
-        /* Sidebar - Pure White with Light Blue Accent */
+        /* Sidebar */
         .sidebar {
             min-height: 100vh;
             background-color: var(--gt-white);
             color: var(--gt-text-dark);
-            width: 230px;
+            width: 245px;
             position: fixed;
             top: 0;
             left: 0;
@@ -84,16 +74,20 @@
             transition: all 0.3s;
             border-right: 1px solid var(--gt-blue-border);
             box-shadow: 2px 0 10px rgba(2, 132, 199, 0.05);
+            overflow-y: auto;
         }
 
         .sidebar .nav-link {
             color: #475569;
-            padding: 0.65rem 1rem;
+            padding: 0.55rem 0.9rem;
             font-weight: 600;
-            font-size: 0.875rem;
+            font-size: 0.83rem;
             border-radius: 0.5rem;
-            margin: 0.15rem 0.5rem;
+            margin: 0.12rem 0.35rem;
             transition: all 0.2s ease;
+            display: flex;
+            align-items: center;
+            gap: 0.55rem;
         }
         .sidebar .nav-link:hover {
             color: var(--gt-primary);
@@ -104,26 +98,35 @@
             background-color: var(--gt-primary);
             box-shadow: 0 4px 10px rgba(2, 132, 199, 0.3);
         }
+        .sidebar .nav-link.active i {
+            color: #ffffff !important;
+        }
         .sidebar .nav-link i {
-            width: 1.35rem;
+            width: 1.2rem;
+            text-align: center;
+        }
+        .sidebar-section-label {
+            font-size: 0.65rem;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.8px;
+            color: #94a3b8;
+            padding: 0.65rem 1rem 0.25rem;
         }
 
-        /* Main Content Layout - Maximized Horizontal Room */
         .main-content {
-            margin-left: 230px;
+            margin-left: 245px;
             padding: 1.15rem 1.5rem;
         }
 
-        /* Top Navbar - Clean White & Light Blue */
         .navbar-top {
             background-color: var(--gt-white);
             border-bottom: 1px solid var(--gt-blue-border);
             padding: 0.7rem 1.5rem;
-            margin-left: 230px;
+            margin-left: 245px;
             box-shadow: 0 1px 3px rgba(2, 132, 199, 0.05);
         }
 
-        /* Modern Compact Table Styles */
         .table-leads {
             width: 100%;
             table-layout: fixed;
@@ -158,100 +161,51 @@
         .table-leads tbody tr.lead-unreplied td:first-child {
             border-left: 3.5px solid #f59e0b;
         }
-        .table-leads thead th:first-child,
-        .table-leads tbody td:first-child {
-            padding-left: 0.85rem;
-        }
-        .table-leads thead th:last-child,
-        .table-leads tbody td:last-child {
-            padding-right: 0.85rem;
-        }
 
-        /* Avatar Circle for Initials */
+        .unread-dot {
+            display: inline-block;
+            width: 7px;
+            height: 7px;
+            min-width: 7px;
+            border-radius: 50%;
+            background-color: #0284c7;
+        }
         .avatar-initial {
             width: 32px;
             height: 32px;
             min-width: 32px;
             border-radius: 50%;
-            display: inline-flex;
+            display: flex;
             align-items: center;
             justify-content: center;
+            font-size: 0.72rem;
             font-weight: 700;
-            font-size: 0.75rem;
-            letter-spacing: -0.5px;
+            color: #ffffff;
+            text-transform: uppercase;
         }
-        .avatar-bg-0 { background-color: #e0f2fe; color: #0284c7; }
-        .avatar-bg-1 { background-color: #dcfce7; color: #16a34a; }
-        .avatar-bg-2 { background-color: #fef3c7; color: #d97706; }
-        .avatar-bg-3 { background-color: #f3e8ff; color: #9333ea; }
-        .avatar-bg-4 { background-color: #ffe4e6; color: #e11d48; }
-        .avatar-bg-5 { background-color: #ccfbf1; color: #0d9488; }
+        .avatar-bg-0 { background: linear-gradient(135deg, #0284c7, #38bdf8); }
+        .avatar-bg-1 { background: linear-gradient(135deg, #6366f1, #a78bfa); }
+        .avatar-bg-2 { background: linear-gradient(135deg, #059669, #34d399); }
+        .avatar-bg-3 { background: linear-gradient(135deg, #d97706, #fbbf24); }
+        .avatar-bg-4 { background: linear-gradient(135deg, #dc2626, #f87171); }
+        .avatar-bg-5 { background: linear-gradient(135deg, #0d9488, #2dd4bf); }
 
-        /* Modern Status Pills */
         .pill-status {
             display: inline-flex;
             align-items: center;
-            padding: 0.2rem 0.55rem;
+            padding: 0.15rem 0.5rem;
             border-radius: 9999px;
-            font-size: 0.72rem;
+            font-size: 0.7rem;
             font-weight: 600;
             white-space: nowrap;
-            line-height: 1.2;
         }
-        .pill-replied {
-            background-color: #ecfdf5;
-            color: #059669;
-            border: 1px solid #a7f3d0;
-        }
-        .pill-not-replied {
-            background-color: #fff1f2;
-            color: #e11d48;
-            border: 1px solid #fecdd3;
-        }
-        .pill-unread {
-            background-color: #eff6ff;
-            color: #1d4ed8;
-            border: 1px solid #bfdbfe;
-            font-weight: 700;
-        }
-        .pill-read {
-            background-color: #f8fafc;
-            color: #64748b;
-            border: 1px solid #e2e8f0;
-        }
-        .unread-dot {
-            width: 7px;
-            height: 7px;
-            min-width: 7px;
-            border-radius: 50%;
-            background-color: #2563eb;
-            display: inline-block;
-        }
-        .pill-type {
-            background-color: #f0f9ff;
-            color: #0284c7;
-            border: 1px solid #bae6fd;
-        }
-        .pill-route {
-            background-color: #f8fafc;
-            color: #334155;
-            border: 1px solid #e2e8f0;
-            font-size: 0.72rem;
-            padding: 0.18rem 0.45rem;
-            border-radius: 4px;
-            display: inline-block;
-            max-width: 100%;
-            overflow: hidden;
-            text-overflow: ellipsis;
-            white-space: nowrap;
-        }
-        .pill-lead-status {
-            background-color: #f1f5f9;
-            color: #475569;
-            border: 1px solid #cbd5e1;
-            font-size: 0.7rem;
-            text-transform: capitalize;
-        }
+        .pill-read { background-color: #f1f5f9; color: #64748b; border: 1px solid #e2e8f0; }
+        .pill-unread { background-color: #e0f2fe; color: #0284c7; border: 1px solid #bae6fd; }
+        .pill-replied { background-color: #ecfdf5; color: #059669; border: 1px solid #a7f3d0; }
+        .pill-not-replied { background-color: #fff1f2; color: #e11d48; border: 1px solid #fecdd3; }
+        .pill-type { background-color: #f0f9ff; color: #0369a1; border: 1px solid #e0f2fe; }
+        .pill-lead-status { background-color: #f8fafc; color: #475569; border: 1px solid #cbd5e1; }
+
         .btn-action-open {
             padding: 0.22rem 0.55rem;
             font-size: 0.75rem;
@@ -296,7 +250,6 @@
             border-color: #e11d48;
         }
 
-        /* Modern Compact Form Styling */
         .card-modern {
             background-color: #ffffff;
             border: 1px solid #e2e8f0;
@@ -324,9 +277,7 @@
             align-items: center;
             gap: 0.4rem;
         }
-        .form-section-title:first-child {
-            margin-top: 0;
-        }
+        .form-section-title:first-child { margin-top: 0; }
         .form-compact .form-label {
             font-size: 0.75rem;
             font-weight: 600;
@@ -349,49 +300,14 @@
             box-shadow: 0 0 0 3px rgba(2, 132, 199, 0.12);
             outline: none;
         }
-        .form-compact .form-control::placeholder {
-            color: #94a3b8;
-            font-size: 0.8rem;
-        }
-        .form-hint {
-            font-size: 0.72rem;
-            color: #94a3b8;
-            margin-top: 0.25rem;
-        }
+        .form-hint { font-size: 0.72rem; color: #94a3b8; margin-top: 0.25rem; }
 
-        /* Badges */
-        .badge-replied {
-            background-color: #10b981;
-            color: white;
-            font-weight: 600;
-        }
-        .badge-not-replied {
-            background-color: #ef4444;
-            color: white;
-            font-weight: 600;
-        }
+        .badge-replied { background-color: #10b981; color: white; font-weight: 600; }
+        .badge-not-replied { background-color: #ef4444; color: white; font-weight: 600; }
 
-        /* Cards */
-        .card {
-            border-radius: 0.75rem;
-            border: 1px solid #e2e8f0;
-        }
-        .card-stat {
-            border: 1px solid var(--gt-blue-border);
-            border-radius: 0.75rem;
-            box-shadow: 0 4px 6px -1px rgba(2, 132, 199, 0.05);
-            transition: transform 0.2s ease;
-        }
-        .card-stat:hover {
-            transform: translateY(-3px);
-        }
+        .card { border-radius: 0.75rem; border: 1px solid #e2e8f0; }
 
-        /* Pagination Controls */
-        .pagination {
-            margin-bottom: 0;
-            display: flex;
-            align-items: center;
-        }
+        .pagination { margin-bottom: 0; display: flex; align-items: center; }
         .pagination .page-item .page-link {
             color: var(--gt-text-dark);
             border-radius: 0.375rem !important;
@@ -401,22 +317,12 @@
             font-weight: 600;
             border: 1px solid var(--gt-blue-border);
             background-color: #ffffff;
-            transition: all 0.2s;
         }
-        .pagination .page-item:hover .page-link {
-            background-color: #f0f9ff;
-            color: var(--gt-primary);
-        }
+        .pagination .page-item:hover .page-link { background-color: #f0f9ff; color: var(--gt-primary); }
         .pagination .page-item.active .page-link {
             background-color: var(--gt-primary);
             border-color: var(--gt-primary);
             color: #ffffff;
-            box-shadow: 0 2px 4px rgba(2, 132, 199, 0.3);
-        }
-        .pagination .page-item.disabled .page-link {
-            color: #94a3b8;
-            background-color: #f8fafc;
-            border-color: #e2e8f0;
         }
     </style>
     @stack('styles')
@@ -424,11 +330,15 @@
 <body>
 
     <!-- Sidebar -->
-    <div class="sidebar d-flex flex-column p-3">
-        <!-- Globetrotters Logo -->
-        <div class="text-center mb-4 px-2 pt-2">
-            <img src="{{ asset('images/logo.png') }}" alt="Globetrotters Logo" class="img-fluid mb-2" style="max-height: 55px; width: auto;">
-            <div class="small fw-bold text-uppercase text-secondary" style="letter-spacing: 1px; font-size: 0.7rem;">Shipment Leads CRM</div>
+    <div class="sidebar d-flex flex-column p-2.5">
+        <div class="d-flex align-items-center gap-2.5 px-2.5 py-2 mb-2 border-bottom">
+            <div class="rounded-3 d-flex align-items-center justify-content-center text-white flex-shrink-0" style="width: 38px; height: 38px; background: linear-gradient(135deg, #0284c7, #2563eb);">
+                <i class="fa-solid fa-handshake"></i>
+            </div>
+            <div>
+                <div class="fw-bold text-dark" style="font-size: 0.95rem; line-height: 1.1;">BI Manager</div>
+                <div class="text-muted" style="font-size: 0.68rem;">RFQ &amp; Order CRM</div>
+            </div>
         </div>
 
         <ul class="nav nav-pills flex-column mb-auto">
@@ -439,32 +349,46 @@
             </li>
             <li>
                 <a href="{{ route('shipment-leads.leads.index') }}" class="nav-link {{ request()->routeIs('shipment-leads.leads.index') && !request()->has('reply_status') && !request()->has('lead_status') ? 'active' : '' }}">
-                    <i class="fa-solid fa-list-check"></i> All Leads
+                    <i class="fa-solid fa-layer-group"></i> All Interactions
                 </a>
             </li>
             <li>
                 <a href="{{ route('shipment-leads.leads.index', ['reply_status' => 'not_replied']) }}" class="nav-link {{ request()->get('reply_status') === 'not_replied' ? 'active' : '' }}">
-                    <i class="fa-solid fa-circle-exclamation text-danger"></i> Not Replied
+                    <i class="fa-solid fa-circle-exclamation text-danger"></i> Awaiting Reply
+                </a>
+            </li>
+
+            <div class="sidebar-section-label">BI Workflow Steps</div>
+            <li>
+                <a href="{{ route('shipment-leads.leads.index', ['lead_status' => 'rfq']) }}" class="nav-link {{ request()->get('lead_status') === 'rfq' ? 'active' : '' }}">
+                    <i class="fa-solid fa-file-circle-question text-primary"></i> 1. RFQs
                 </a>
             </li>
             <li>
-                <a href="{{ route('shipment-leads.leads.index', ['reply_status' => 'replied']) }}" class="nav-link {{ request()->get('reply_status') === 'replied' ? 'active' : '' }}">
-                    <i class="fa-solid fa-circle-check text-success"></i> Replied
+                <a href="{{ route('shipment-leads.leads.index', ['lead_status' => 'quotation_sharing']) }}" class="nav-link {{ request()->get('lead_status') === 'quotation_sharing' ? 'active' : '' }}">
+                    <i class="fa-solid fa-file-invoice-dollar text-warning"></i> 2. Quotation Sharing
                 </a>
             </li>
             <li>
-                <a href="{{ route('shipment-leads.leads.index', ['lead_status' => 'quotation_sent']) }}" class="nav-link {{ request()->get('lead_status') === 'quotation_sent' ? 'active' : '' }}">
-                    <i class="fa-solid fa-file-invoice-dollar text-warning"></i> Quotations (QGLT)
+                <a href="{{ route('shipment-leads.leads.index', ['lead_status' => 'quotation_approval']) }}" class="nav-link {{ request()->get('lead_status') === 'quotation_approval' ? 'active' : '' }}">
+                    <i class="fa-solid fa-thumbs-up text-success"></i> 3. Quotation Approval
                 </a>
             </li>
             <li>
-                <a href="{{ route('shipment-leads.leads.index', ['lead_status' => 'final_lead']) }}" class="nav-link {{ request()->get('lead_status') === 'final_lead' ? 'active' : '' }}">
-                    <i class="fa-solid fa-flag-checkered" style="color: #8b5cf6;"></i> Final Leads (GLT)
+                <a href="{{ route('shipment-leads.leads.index', ['lead_status' => 'order_confirmation']) }}" class="nav-link {{ request()->get('lead_status') === 'order_confirmation' ? 'active' : '' }}">
+                    <i class="fa-solid fa-file-signature" style="color: #7c3aed;"></i> 4. Order Confirmation
                 </a>
             </li>
+            <li>
+                <a href="{{ route('shipment-leads.leads.index', ['lead_status' => 'order_updates']) }}" class="nav-link {{ request()->get('lead_status') === 'order_updates' ? 'active' : '' }}">
+                    <i class="fa-solid fa-truck-fast" style="color: #0f766e;"></i> 5. Order Updates
+                </a>
+            </li>
+
+            <div class="sidebar-section-label">Analytics &amp; Setup</div>
             <li>
                 <a href="{{ route('shipment-leads.customer-reports.index') }}" class="nav-link {{ request()->routeIs('shipment-leads.customer-reports*') ? 'active' : '' }}">
-                    <i class="fa-solid fa-users-viewfinder text-primary"></i> Customer Reports
+                    <i class="fa-solid fa-users-viewfinder text-primary"></i> Buyer / Vendor Reports
                 </a>
             </li>
             <li>
@@ -499,10 +423,10 @@
             </li>
         </ul>
 
-        <hr class="text-secondary opacity-25">
-        <div class="px-2 d-flex justify-content-between align-items-center">
+        <hr class="text-secondary opacity-25 my-2">
+        <div class="px-2 pb-2 d-flex justify-content-between align-items-center">
             <div class="small text-muted">
-                User: <strong class="text-dark d-block text-truncate" style="max-width: 140px;">{{ Auth::user()->name ?? 'Admin User' }}</strong>
+                User: <strong class="text-dark d-block text-truncate" style="max-width: 150px;">{{ Auth::user()->name ?? 'Admin User' }}</strong>
             </div>
             <form method="POST" action="{{ route('logout') }}">
                 @csrf
@@ -524,7 +448,7 @@
                 Last Sync: <strong id="lastSyncTime">{{ !empty($lastSyncTime) ? \Carbon\Carbon::parse($lastSyncTime)->timezone('Europe/London')->format('M d, H:i') . ' (UK)' : 'Not synced yet' }}</strong>
             </span>
 
-            <a href="/clear-cache" class="btn btn-outline-secondary btn-sm" title="Clear System and View Cache">
+            <a href="/clear-cache" class="btn btn-outline-secondary btn-sm" title="Clear System Cache & Re-sync Stages">
                 <i class="fa-solid fa-broom me-1"></i> Clear Cache
             </a>
 
@@ -560,7 +484,6 @@
         @yield('content')
     </div>
 
-    <!-- Toast Notification Modal -->
     <div class="toast-container position-fixed bottom-0 end-0 p-3">
         <div id="syncToast" class="toast align-items-center text-white bg-success border-0" role="alert" aria-live="assertive" aria-atomic="true">
             <div class="d-flex">
@@ -596,7 +519,7 @@
 
                 if (data.success) {
                     const stats = data.stats;
-                    const msg = `Sync Complete!\nNew Emails: ${stats.imported} | Leads: ${stats.leads} | Replies: ${stats.replies}`;
+                    const msg = `Sync Complete! New Emails: ${stats.imported} | RFQs/Orders: ${stats.leads} | Replies: ${stats.replies}`;
                     document.getElementById('toastMessage').innerText = msg;
                     const toast = new bootstrap.Toast(document.getElementById('syncToast'));
                     toast.show();
@@ -609,7 +532,7 @@
                     alert('Sync Error: ' + data.message);
                 }
             })
-            .catch(err => {
+            .catch(() => {
                 btn.disabled = false;
                 spinner.classList.remove('fa-spin');
                 alert('An error occurred while syncing emails.');

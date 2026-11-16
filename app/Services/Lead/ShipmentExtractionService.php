@@ -2,31 +2,47 @@
 
 namespace App\Services\Lead;
 
+use App\Models\ShipmentLead\Lead;
+
 class ShipmentExtractionService
 {
     /**
-     * Extract shipment information from email subject and body content.
+     * Extract BI Manager RFQ, Quotation, Order Confirmation, and Order Update fields
+     * from email subject and body content.
      */
-    public function extract(string $subject, string $bodyText, ?string $fromName = null, ?string $fromEmail = null): array
+    public function extract(string $subject, string $bodyText, ?string $fromName = null, ?string $fromEmail = null, string $direction = 'incoming'): array
     {
         $content = $subject . "\n" . $bodyText;
 
+        $lineItems = $this->extractLineItems($bodyText);
+        $manufacturers = $this->extractManufacturers($content, $lineItems);
+        $partNumbers = $this->extractPartNumbers($content, $lineItems);
+
         $data = [
+            'stage' => Lead::detectBusinessStage($subject, $bodyText, $direction),
             'incoterms' => $this->extractIncoterms($content),
-            'shipment_type' => $this->extractShipmentType($content),
+            'shipment_type' => $this->extractCategory($content),
+            'rfq_reference' => $this->extractRfqReference($content),
+            'po_number' => $this->extractPoNumber($content),
+            'so_number' => $this->extractSoNumber($content),
+            'project_name' => $this->extractProjectName($content),
+            'closing_date' => $this->extractClosingDate($content),
+            'delivery_location' => $this->extractDeliveryLocation($content),
+            'lead_time' => $this->extractLeadTime($content),
+            'payment_terms' => $this->extractPaymentTerms($content),
+            'manufacturer' => $manufacturers,
+            'part_number' => $partNumbers,
+            'line_items' => $lineItems,
+            'line_items_count' => count($lineItems),
+            'mandatory_requirements' => $this->extractMandatoryRequirements($content),
+            'quoted_amount' => $this->extractQuotedAmount($content),
+            'order_update_status' => $this->extractOrderUpdateStatus($content),
             'origin' => $this->extractOrigin($content),
-            'destination' => $this->extractDestination($content),
-            'pol' => $this->extractPol($content),
-            'pod' => $this->extractPod($content),
-            'pickup_address' => $this->extractPickupAddress($content),
-            'delivery_address' => $this->extractDeliveryAddress($content),
-            'commodity' => $this->extractCommodity($content),
+            'destination' => $this->extractDeliveryLocation($content) ?? $this->extractDestination($content),
+            'commodity' => $this->extractPrimaryProductSummary($lineItems, $subject),
             'weight' => $this->extractWeight($content),
             'dimensions' => $this->extractDimensions($content),
-            'quantity' => $this->extractQuantity($content),
-            'pallets' => $this->extractPallets($content),
-            'container_type' => $this->extractContainerType($content),
-            'shipment_date' => $this->extractShipmentDate($content),
+            'quantity' => $this->extractTotalQuantitySummary($lineItems, $content),
             'customer_name' => $this->extractCustomerName($content, $fromName),
             'customer_phone' => $this->extractCustomerPhone($content),
             'company_name' => $this->extractCompanyName($content, $fromName, $fromEmail),
@@ -37,170 +53,419 @@ class ShipmentExtractionService
         return $data;
     }
 
+    /**
+     * Classify procurement/product category.
+     */
+    protected function extractCategory(string $content): string
+    {
+        if (preg_match('/\b(manual\s+call\s+point|fire\s+alarm|smoke\s+detector|flashscan|break\s+glass|safety\s+valve|ppe)\b/i', $content)) {
+            return 'safety_fire';
+        }
+        if (preg_match('/\b(txmtr|transmitter|pt\s*100|rtd|4-20ma|thermocouple|pressure\s+gauge|flow\s+meter|sensor|plc)\b/i', $content)) {
+            return 'instrumentation';
+        }
+        if (preg_match('/\b(terminal\s*block|block,\s*terminal|din\s+rail|circuit\s+breaker|breaker,\s*circuit|electrical\s+assemble|terminal\s+box|iec\s+terminal|phoenix|abb|switchgear|contactor|relay|cable|415\s*v|460\s*volt|500\s*v|800\s*v)\b/i', $content)) {
+            return 'electrical';
+        }
+        if (preg_match('/\b(bearing|sleeve|centrifugal\s+pump|pump|shaft|impeller|gearbox|seal|valve|flange|motor|astm)\b/i', $content)) {
+            return 'mechanical';
+        }
+        if (preg_match('/\b(spare\s+parts|oem|part\s+no|part\s+number|mfr\s+part|suppl\s+part)\b/i', $content)) {
+            return 'industrial_spares';
+        }
+        if (preg_match('/\b(freight|shipping|delivery\s+only|calibration|maintenance|installation)\b/i', $content)) {
+            return 'services';
+        }
+        return 'general';
+    }
+
     protected function extractIncoterms(string $content): ?string
     {
-        if (preg_match('/\b(EXW|EX-WORKS|EX WORKS|EXWORKS|EX-W|EX W|DDP|FOB|CIF|DAP|CFR|FCA|DTP)\b/i', $content, $m)) {
-            $val = strtoupper($m[1]);
-            if (str_starts_with($val, 'EX')) {
-                return 'EXW';
+        if (preg_match_all('/\b(EXW|EX[\s\-]?W(?:ORKS)?|DDP|FOB|CIF|DAP|CFR|FCA|DTP|CIP|CPT)\b/i', $content, $matches)) {
+            $terms = [];
+            foreach ($matches[1] as $raw) {
+                $val = strtoupper(trim($raw));
+                if (str_starts_with($val, 'EX')) {
+                    $val = 'EXW';
+                }
+                if (!in_array($val, $terms, true)) {
+                    $terms[] = $val;
+                }
             }
-            return $val;
+            return implode(', ', $terms);
         }
         return null;
     }
 
-    protected function extractShipmentType(string $content): string
+    protected function extractRfqReference(string $content): ?string
     {
-        if (preg_match('/(reefer|deep frozen|-18\s*°?c|-180c|cold chain|2\s*to\s*8\s*°?c)/i', $content)) {
-            return 'reefer';
+        if (preg_match('/\b(RFQ[\-_][A-Z0-9\-\/]{2,30}|QGLT\d{4,12})\b/i', $content, $m)) {
+            return strtoupper(trim($m[1]));
         }
-        if (preg_match('/(air\s*freight|air\s*import|airport|air|aod|aol)/i', $content)) {
-            return 'air_freight';
+        if (preg_match('/\b(?:RFQ\s*(?:No\.?|Number|Ref(?:erence)?|#)?\s*[:\-]\s*([A-Z0-9\-\/]{3,40}))/i', $content, $m)) {
+            return strtoupper(trim($m[1]));
         }
-        if (preg_match('/(lcl|part\s*load|groupage)/i', $content)) {
-            return 'sea_lcl';
-        }
-        if (preg_match('/(fcl|20\s*\'?\s*gp|40\s*\'?\s*hc|40\s*\'?\s*gp|20ft|40ft|teu|ocean-freight|ocean\s*freight|sea)/i', $content)) {
-            return 'sea_fcl';
-        }
-        if (preg_match('/(trucking|road\s*freight|trailer|haulier)/i', $content)) {
-            return 'road_freight';
-        }
-        return 'unknown';
+        return null;
     }
 
-    protected function isValidLocationCandidate(?string $val): bool
+    protected function extractPoNumber(string $content): ?string
     {
-        if (empty($val)) return false;
-        $v = strtolower(trim($val));
-        if (strlen($v) < 3 || strlen($v) > 50) return false;
-
-        // Disallow emails, URLs, dates, numbers-only
-        if (str_contains($v, '@') || str_contains($v, 'http') || str_contains($v, '.com') || is_numeric($v)) {
-            return false;
+        if (preg_match('/\b(PO[\-_][A-Z0-9\-\/]{2,30})\b/i', $content, $m)) {
+            return strtoupper(trim($m[1]));
         }
+        if (preg_match('/\b(?:Purchase\s+Order|P\.?O\.?)\s*(?:No\.?|Number|Ref|#)?\s*[:\-]\s*([A-Z0-9\-\/]{3,40})/i', $content, $m)) {
+            return strtoupper(trim($m[1]));
+        }
+        return null;
+    }
 
-        // Disallow common words, verbs, people names, phrases that are not locations
-        $invalidTerms = [
-            'sign', 'plus', 'sign plus', 'explore', 'explore new', 'new op', 'statement', 'statements',
-            'reminder', 'payment', 'client', 'account', 'accounts', 'due', 'july', 'august', 'september',
-            'october', 'november', 'december', 'january', 'february', 'march', 'april', 'may', 'june',
-            'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday',
-            'office', 'us', 'you', 'our', 'your', 'my', 'their', 'below', 'above', 'please', 'thanks',
-            'regards', 'best', 'here', 'there', 'this', 'that', 'rana', 'khurram', 'mr', 'ms', 'mrs',
-            'team', 'customer', 'anyone', 'everyone', 'kindly', 'inform', 'confirm', 'advise', 'discuss'
-        ];
+    protected function extractSoNumber(string $content): ?string
+    {
+        if (preg_match('/\b(SO[\-_][A-Z0-9\-\/]{2,30})\b/i', $content, $m)) {
+            return strtoupper(trim($m[1]));
+        }
+        if (preg_match('/\b(?:Sales\s+Order|S\.?O\.?)\s*(?:No\.?|Number|Ref|#)?\s*[:\-]\s*([A-Z0-9\-\/]{3,40})/i', $content, $m)) {
+            return strtoupper(trim($m[1]));
+        }
+        return null;
+    }
 
-        foreach ($invalidTerms as $term) {
-            if ($v === $term || str_starts_with($v, $term . ' ') || str_ends_with($v, ' ' . $term)) {
-                return false;
+    protected function extractProjectName(string $content): ?string
+    {
+        if (preg_match('/\bPROJECT\s*:\s*([^\r\n]+)/i', $content, $m)) {
+            return trim($m[1]);
+        }
+        return null;
+    }
+
+    protected function extractClosingDate(string $content): ?string
+    {
+        if (preg_match('/(?:closing\s+date|deadline|offer\s+(?:before|by)|quote\s+by|quotation\s+by)\s*[:\-]?\s*([0-9]{1,2}[\.\-\/][0-9]{1,2}[\.\-\/][0-9]{2,4}|ASAP|[A-Za-z]+\s+\d{1,2},?\s+\d{4})/i', $content, $m)) {
+            return trim($m[1], " \t\n\r\0\x0B.");
+        }
+        return null;
+    }
+
+    protected function extractDeliveryLocation(string $content): ?string
+    {
+        if (preg_match('/delivery\s+(?:cost\s+)?to\s+([A-Za-z][A-Za-z\s,]{1,40}?)(?=[,\.\r\n]|manufacturer|part\s+number|estimated|and\s+your|$)/i', $content, $m)) {
+            $loc = trim($m[1]);
+            if (strlen($loc) >= 2 && strlen($loc) <= 45) {
+                return $loc;
             }
         }
+        if (preg_match('/(?:Delivery\s+(?:Location|Address|Destination)|Ship\s+to)\s*:\s*([^\r\n]+)/i', $content, $m)) {
+            return trim($m[1]);
+        }
+        return null;
+    }
 
-        return true;
+    protected function extractLeadTime(string $content): ?string
+    {
+        if (preg_match('/(?:lead\s+time|delivery\s+time)\s*:\s*([^\r\n]+)/i', $content, $m)) {
+            return trim($m[1]);
+        }
+        return null;
+    }
+
+    protected function extractPaymentTerms(string $content): ?string
+    {
+        if (preg_match('/payment\s+terms(?:\s+and\s+conditions)?\s*:\s*([^\r\n]+)/i', $content, $m)) {
+            return trim($m[1]);
+        }
+        if (preg_match('/\b(Net\s+\d+\s*(?:days)?|100%\s+in\s+advance|advance\s+payment|LC\s+at\s+sight)\b/i', $content, $m)) {
+            return trim($m[1]);
+        }
+        return null;
+    }
+
+    protected function extractQuotedAmount(string $content): ?string
+    {
+        if (preg_match('/(?:Total\s+(?:Price|Amount|Quote|Value)|Grand\s+Total|Quoted\s+Price)\s*[:\-]\s*([£$€]?\s*[\d,]+(?:\.\d{1,2})?\s*(?:GBP|USD|EUR)?)/i', $content, $m)) {
+            return trim($m[1]);
+        }
+        return null;
+    }
+
+    protected function extractOrderUpdateStatus(string $content): ?string
+    {
+        if (preg_match('/\b(delivered|goods\s+received)\b/i', $content)) {
+            return 'delivered';
+        }
+        if (preg_match('/\b(dispatched|shipped|in\s+transit|tracking\s+number|waybill|awb)\b/i', $content)) {
+            return 'dispatched';
+        }
+        if (preg_match('/\b(payment\s+received|payment\s+confirmation|remittance|paid)\b/i', $content)) {
+            return 'paid';
+        }
+        if (preg_match('/\b(payment\s+pending|payment\s+advice|invoice\s+attached)\b/i', $content)) {
+            return 'payment_pending';
+        }
+        if (preg_match('/\b(order\s+processing|in\s+production|ready\s+for\s+dispatch)\b/i', $content)) {
+            return 'processing';
+        }
+        return null;
+    }
+
+    /**
+     * Parse structured line items from RFQ/Quotation/Order tables.
+     *
+     * @return array<int, array<string, string|null>>
+     */
+    public function extractLineItems(string $bodyText): array
+    {
+        $lines = preg_split('/\r\n|\r|\n/', $bodyText);
+        if (!$lines) {
+            return [];
+        }
+
+        $items = [];
+        $inTable = false;
+        $currentItem = null;
+
+        $flushCurrent = function () use (&$currentItem, &$items) {
+            if ($currentItem === null) {
+                return;
+            }
+            $desc = trim(implode("\n", $currentItem['desc_lines']));
+            if ($desc === '' && empty($currentItem['quantity'])) {
+                $currentItem = null;
+                return;
+            }
+            $items[] = [
+                'item_no' => $currentItem['item_no'],
+                'description' => $this->summarizeItemDescription($desc),
+                'raw_description' => $desc,
+                'part_number' => $this->extractSinglePartNumber($desc),
+                'manufacturer' => $this->extractSingleManufacturer($desc),
+                'quantity' => $currentItem['quantity'],
+                'uom' => $currentItem['uom'],
+            ];
+            $currentItem = null;
+        };
+
+        $lineCount = count($lines);
+        for ($i = 0; $i < $lineCount; $i++) {
+            $line = trim($lines[$i]);
+            if ($line === '') {
+                continue;
+            }
+
+            // Stop parsing table when reaching closing salutation / mandatory details / footer
+            if ($inTable && preg_match('/^(Should you require|Please find attached|Please fill in and include|Kind regards|Warm regards|Best regards|Thanks)/i', $line)) {
+                $flushCurrent();
+                break;
+            }
+
+            // Detect start of item table headers
+            if (!$inTable && preg_match('/^(Line\s*item|SL\.?\s*No|ITEM)$/i', $line)) {
+                $inTable = true;
+                continue;
+            }
+
+            // Skip header column labels right after table start
+            if ($inTable && $currentItem === null && preg_match('/^(Description|Long\s*Text|UOM|Quantity|QTY)$/i', $line)) {
+                continue;
+            }
+
+            if (!$inTable) {
+                continue;
+            }
+
+            // Check if this line is an item index number (e.g. "1", "2", "01", "02")
+            if (preg_match('/^(0?\d{1,2})$/', $line, $m)) {
+                // Distinguish quantity-only line (like "01" after "[EA / Each]") from next SL. No
+                if ($currentItem !== null && $currentItem['expecting_qty']) {
+                    $currentItem['quantity'] = ltrim($m[1], '0') ?: $m[1];
+                    $currentItem['expecting_qty'] = false;
+                    continue;
+                }
+
+                $flushCurrent();
+                $currentItem = [
+                    'item_no' => ltrim($m[1], '0') ?: $m[1],
+                    'desc_lines' => [],
+                    'quantity' => null,
+                    'uom' => null,
+                    'expecting_qty' => false,
+                ];
+                continue;
+            }
+
+            if ($currentItem === null) {
+                continue;
+            }
+
+            // Match standalone quantity + UOM line, e.g. "2 piece", "100 Piece", "1 EA", "10 EA"
+            if (preg_match('/^(\d+(?:\.\d+)?)\s+(piece|pieces|pcs|pc|ea|each|set|sets|unit|units|nos|kg|kgs|box|boxes|pack|packs)$/i', $line, $m)) {
+                $currentItem['quantity'] = $m[1];
+                $currentItem['uom'] = strtoupper($m[2]) === 'EA' ? 'EA' : ucfirst(strtolower($m[2]));
+                continue;
+            }
+
+            // Match standalone UOM line like "[EA / Each]" or "EA" (as in Sample 5)
+            if (preg_match('/^\[?\s*(EA|Each|PCS|Piece|Pieces|Set|Unit)\s*(?:\/\s*[A-Za-z]+)?\s*\]?$/i', $line, $m)) {
+                $currentItem['uom'] = strtoupper($m[1]);
+                $currentItem['expecting_qty'] = true;
+                continue;
+            }
+
+            $currentItem['desc_lines'][] = $line;
+        }
+
+        $flushCurrent();
+
+        return $items;
+    }
+
+    protected function summarizeItemDescription(string $desc): string
+    {
+        $lines = array_values(array_filter(array_map('trim', explode("\n", $desc)), fn($l) => $l !== '' && $l !== ';:'));
+        if (empty($lines)) {
+            return '';
+        }
+        $first = rtrim($lines[0], ',;:');
+        if (strlen($first) < 12 && isset($lines[1])) {
+            $first .= ' — ' . rtrim($lines[1], ',;:');
+        }
+        return mb_strimwidth($first, 0, 140, '...');
+    }
+
+    protected function extractSinglePartNumber(string $text): ?string
+    {
+        $patterns = [
+            '/(?:FULL\s+ASSEMBLE\s+PN|Mfr\s+Part\s*#|MANUFACTURER\s+PART\s+NO|SUPPL\s+PART\s+NO|PART\s+NUMBER|PART\s+NO\.?)\s*[:\-]\s*([A-Z0-9\-\+\/\.]+)/i',
+        ];
+        foreach ($patterns as $pattern) {
+            if (preg_match_all($pattern, $text, $matches)) {
+                $parts = array_values(array_unique(array_filter(array_map('trim', $matches[1]))));
+                if (!empty($parts)) {
+                    return implode(', ', array_slice($parts, 0, 3));
+                }
+            }
+        }
+        return null;
+    }
+
+    protected function extractSingleManufacturer(string $text): ?string
+    {
+        if (preg_match('/(?:MANUFACTURER|MANUFACTURE|OEM|SUPPL)\s*:\s*([^\r\n;]+)/i', $text, $m)) {
+            $val = trim($m[1], " \t\n\r\0\x0B;,");
+            // Stop before inline MANUFACTURER PART NO if on same line
+            $val = preg_replace('/,\s*MANUFACTURER\s+PART\s+NO.*/i', '', $val);
+            return trim($val, " ,;");
+        }
+        return null;
+    }
+
+    protected function extractManufacturers(string $content, array $lineItems): ?string
+    {
+        $found = [];
+        foreach ($lineItems as $item) {
+            if (!empty($item['manufacturer']) && !in_array($item['manufacturer'], $found, true)) {
+                $found[] = $item['manufacturer'];
+            }
+        }
+        if (empty($found) && preg_match_all('/(?:MANUFACTURER|MANUFACTURE|OEM|SUPPL)\s*:\s*([^\r\n;]+)/i', $content, $matches)) {
+            foreach ($matches[1] as $raw) {
+                $val = preg_replace('/,\s*MANUFACTURER\s+PART\s+NO.*/i', '', trim($raw, " ,;"));
+                $val = trim($val);
+                if ($val !== '' && !in_array($val, $found, true)) {
+                    $found[] = $val;
+                }
+            }
+        }
+        return !empty($found) ? mb_strimwidth(implode(', ', $found), 0, 220, '...') : null;
+    }
+
+    protected function extractPartNumbers(string $content, array $lineItems): ?string
+    {
+        $found = [];
+        foreach ($lineItems as $item) {
+            if (!empty($item['part_number'])) {
+                foreach (explode(',', $item['part_number']) as $pn) {
+                    $pn = trim($pn);
+                    if ($pn !== '' && !in_array($pn, $found, true)) {
+                        $found[] = $pn;
+                    }
+                }
+            }
+        }
+        if (empty($found) && preg_match_all('/(?:FULL\s+ASSEMBLE\s+PN|Mfr\s+Part\s*#|MANUFACTURER\s+PART\s+NO|SUPPL\s+PART\s+NO|PART\s+NUMBER|PART\s+NO\.?)\s*[:\-]\s*([A-Z0-9\-\+\/\.]+)/i', $content, $matches)) {
+            foreach ($matches[1] as $pn) {
+                $pn = trim($pn);
+                if ($pn !== '' && !in_array($pn, $found, true)) {
+                    $found[] = $pn;
+                }
+            }
+        }
+        return !empty($found) ? mb_strimwidth(implode(', ', $found), 0, 220, '...') : null;
+    }
+
+    protected function extractMandatoryRequirements(string $content): ?string
+    {
+        $reqs = [];
+        $checks = [
+            'Certificate of Conformity' => '/certificate\s+of\s+conformity/i',
+            'Technical Datasheets & Drawings' => '/data\s*sheets?|drawings?/i',
+            'Country of Origin' => '/country\s+of\s+origin/i',
+            'Warranty Info' => '/warranty/i',
+            'Lead Time' => '/lead\s+time/i',
+            'Delivery Cost' => '/delivery\s+cost/i',
+            'Shipping Weight & Dimensions' => '/weight\s*(?:&|and)\s*dimensions/i',
+            'Payment Terms' => '/payment\s+terms/i',
+        ];
+        foreach ($checks as $label => $regex) {
+            if (preg_match($regex, $content)) {
+                $reqs[] = $label;
+            }
+        }
+        return !empty($reqs) ? implode(', ', $reqs) : null;
+    }
+
+    protected function extractPrimaryProductSummary(array $lineItems, string $subject): ?string
+    {
+        if (!empty($lineItems)) {
+            $first = $lineItems[0]['description'] ?? '';
+            if (count($lineItems) > 1) {
+                return $first . ' (+' . (count($lineItems) - 1) . ' more items)';
+            }
+            return $first;
+        }
+        return $this->cleanShortText($subject, 100);
+    }
+
+    protected function extractTotalQuantitySummary(array $lineItems, string $content): ?string
+    {
+        if (!empty($lineItems)) {
+            $parts = [];
+            foreach (array_slice($lineItems, 0, 3) as $item) {
+                if (!empty($item['quantity'])) {
+                    $parts[] = trim($item['quantity'] . ' ' . ($item['uom'] ?? ''));
+                }
+            }
+            if (!empty($parts)) {
+                $suffix = count($lineItems) > 3 ? ' (+' . (count($lineItems) - 3) . ' lines)' : '';
+                return implode(', ', $parts) . $suffix;
+            }
+        }
+        if (preg_match('/(\d+\s*(?:piece|pieces|pcs|ea|each|units|sets))/i', $content, $m)) {
+            return trim($m[1]);
+        }
+        return null;
     }
 
     protected function extractOrigin(string $content): ?string
     {
-        // 1. Explicit logistics labels
-        if (preg_match('/(?:POL|AOL|ORIGIN|PORT OF LOADING|PORT OF ORIGIN)\s*:\s*([^\r\n]+)/i', $content, $m)) {
-            $val = trim($m[1]);
-            if ($this->isValidLocationCandidate($val)) {
-                return $val;
-            }
+        if (preg_match('/(?:Origin|Country\s+of\s+Origin|POL|AOL)\s*:\s*([^\r\n]+)/i', $content, $m)) {
+            return trim($m[1]);
         }
-
-        if (preg_match('/(?:Place of pick up|Pickup address|Shipper Address|Collection Address)\s*:\s*([^\r\n]+)/i', $content, $m)) {
-            $val = trim($m[1]);
-            if ($this->isValidLocationCandidate($val)) {
-                return $val;
-            }
-        }
-
-        // 2. Clear route pattern: from [Origin] to [Destination]
-        if (preg_match('/(?:from|exw|ex-works)\s+([A-Za-z0-9\s,\.\'-]{2,30}?)\s+(?:to|-|➔|-->)\s+([A-Za-z0-9\s,\.\'-]{2,30}?)/i', $content, $m)) {
-            $orig = trim($m[1]);
-            if ($this->isValidLocationCandidate($orig)) {
-                return $orig;
-            }
-        }
-
         return null;
     }
 
     protected function extractDestination(string $content): ?string
     {
-        // 1. Explicit logistics labels
-        if (preg_match('/(?:POD|AOD|DESTINATION|PORT OF DISCHARGE|PORT OF DELIVERY)\s*:\s*([^\r\n]+)/i', $content, $m)) {
-            $val = trim($m[1]);
-            if ($this->isValidLocationCandidate($val)) {
-                return $val;
-            }
-        }
-
-        // 2. Clear route pattern: to [Location] (Port / Airport / ICD / CFS)
-        if (preg_match('/(?:TO|UPTO)\s+([A-Za-z0-9\s,\.\'-]{2,30}?)\s+(?:PORT|AIRPORT|SEAPORT|ICD|CFS)\b/i', $content, $m)) {
-            $val = trim($m[1]);
-            if ($this->isValidLocationCandidate($val)) {
-                return $val;
-            }
-        }
-
-        // 3. From [Origin] to [Destination] pattern in quotation context
-        if (preg_match('/(?:from|exw|ex-works)\s+([A-Za-z0-9\s,\.\'-]{2,30}?)\s+(?:to|-|➔|-->)\s+([A-Za-z0-9\s,\.\'-]{2,30}?)(?:\s+(?:airport|port|seaport|icd|via|\n|\r|\/\/|,|\.))/i', $content, $m)) {
-            $dest = trim($m[2]);
-            if ($this->isValidLocationCandidate($dest)) {
-                return $dest;
-            }
-        }
-
-        return null;
-    }
-
-    protected function extractPol(string $content): ?string
-    {
-        if (preg_match('/POL\s*:\s*([^\r\n]+)/i', $content, $m)) {
-            return trim($m[1]);
-        }
-        if (preg_match('/AOL\s*:\s*([^\r\n]+)/i', $content, $m)) {
-            return trim($m[1]);
-        }
-        return null;
-    }
-
-    protected function extractPod(string $content): ?string
-    {
-        if (preg_match('/POD\s*:\s*([^\r\n]+)/i', $content, $m)) {
-            return trim($m[1]);
-        }
-        if (preg_match('/AOD\s*:\s*([^\r\n]+)/i', $content, $m)) {
-            return trim($m[1]);
-        }
-        if (preg_match('/Port of Delivery\s*:\s*([^\r\n]+)/i', $content, $m)) {
-            return trim($m[1]);
-        }
-        return null;
-    }
-
-    protected function extractPickupAddress(string $content): ?string
-    {
-        if (preg_match('/(?:Place of pick up|Pickup address|Shipper Address|Collection Address)\s*:\s*([\s\S]{5,200}?)(?=\r?\n\r?\n|POD|AOD|Commodity|Delivery Term|Cargo|Equipment|Value|Phone|Best Regards|Thanks|$)/i', $content, $m)) {
-            return trim(preg_replace('/\s+/', ' ', $m[1]));
-        }
-        return null;
-    }
-
-    protected function extractDeliveryAddress(string $content): ?string
-    {
-        if (preg_match('/(?:Final DDP Delivery Address|Delivery Address|Delivery Term)\s*:\s*([\s\S]{5,150}?)(?=\r?\n\r?\n|Please|customer|port|trucking|Best Regards|Thanks|$)/i', $content, $m)) {
-            return trim(preg_replace('/\s+/', ' ', $m[1]));
-        }
-        return null;
-    }
-
-    protected function extractCommodity(string $content): ?string
-    {
-        if (preg_match('/(?:Commodity|CARGO|Material)\s*:\s*([^\r\n]+)/i', $content, $m)) {
+        if (preg_match('/(?:Destination|POD|AOD|Port\s+of\s+Delivery)\s*:\s*([^\r\n]+)/i', $content, $m)) {
             return trim($m[1]);
         }
         return null;
@@ -208,10 +473,10 @@ class ShipmentExtractionService
 
     protected function extractWeight(string $content): ?string
     {
-        if (preg_match('/(?:Gross weight|Material weight|Total Material weight|Total Gross Weight|Weight|Volume)\s*:\s*([^\r\n]+)/i', $content, $m)) {
+        if (preg_match('/(?:Gross weight|Packed weight|Shipping weight|Weight)\s*:\s*([^\r\n]+)/i', $content, $m)) {
             return trim($m[1]);
         }
-        if (preg_match('/(\d+(?:\.\d+)?\s*(?:MT|kg|kgs|KGS|ton|tonnes|ton\.))/i', $content, $m)) {
+        if (preg_match('/(\d+(?:\.\d+)?\s*(?:MT|kg|kgs|ton|tonnes))\b/i', $content, $m)) {
             return trim($m[1]);
         }
         return null;
@@ -219,81 +484,40 @@ class ShipmentExtractionService
 
     protected function extractDimensions(string $content): ?string
     {
-        if (preg_match('/(?:Dimension[s]?|size)\s*:\s*([^\r\n]+)/i', $content, $m)) {
-            return trim($m[1]);
-        }
-        if (preg_match('/(\d+\s*x\s*\d+\s*x\s*\d+\s*(?:cm|mm|m|inch)?)/i', $content, $m)) {
-            return trim($m[1]);
-        }
-        return null;
-    }
-
-    protected function extractQuantity(string $content): ?string
-    {
-        if (preg_match('/(?:No\.\s*of\s*Cases|Quantity|Pcs|Volume|Packaging)\s*:\s*([^\r\n]+)/i', $content, $m)) {
-            return trim($m[1]);
-        }
-        if (preg_match('/(\d+\s*(?:Pcs|Cases|Cartons|Drums|Boxes|Packages|Units))/i', $content, $m)) {
-            return trim($m[1]);
-        }
-        return null;
-    }
-
-    protected function extractPallets(string $content): ?string
-    {
-        if (preg_match('/(?:Pallet Configuration|Pallets|Total Number of Pallet)\s*:\s*([^\r\n]+)/i', $content, $m)) {
-            return trim($m[1]);
-        }
-        if (preg_match('/(\d+\s*(?:Standard\s*UK\s*pallets|pallets|pallet))/i', $content, $m)) {
-            return trim($m[1]);
-        }
-        return null;
-    }
-
-    protected function extractContainerType(string $content): ?string
-    {
-        if (preg_match('/(?:Equipment Required|EQUIP|Container|Volume)\s*:\s*([^\r\n]+)/i', $content, $m)) {
-            return trim($m[1]);
-        }
-        if (preg_match('/(\d+\s*x\s*\d+[\'\"]?\s*(?:GP|HC|Reefer|FT)?(?:\s*\([^)]+\))?|\d+FT(?:\s*&\s*\d+H)?)/i', $content, $m)) {
-            return trim($m[1]);
-        }
-        return null;
-    }
-
-    protected function extractShipmentDate(string $content): ?string
-    {
-        if (preg_match('/(?:Cargo readiness date|Ready for pickup|Readiness)\s*:\s*([^\r\n]+)/i', $content, $m)) {
-            return trim($m[1]);
+        if (preg_match('/(?:DIMENSIONS|SIZE)\s*:\s*([^\r\n]+)/i', $content, $m)) {
+            return mb_strimwidth(trim($m[1]), 0, 120, '...');
         }
         return null;
     }
 
     protected function extractCustomerName(string $content, ?string $fromName = null): string
     {
-        if (preg_match('/(?:Best Regards|Thanks & Best Regards|Regards|Thanks),\s*([A-Za-z\s\.]{2,30})/i', $content, $m)) {
+        if (preg_match('/(?:Kind\s+regards|Warm\s+regards|Best\s+regards|Regards|Thanks),?\s*(?:\r?\n)+(?:ISO\s+\d+\s+ACCREDITED\s*(?:\r?\n)+)?([A-Z][A-Za-z\.\s]{2,40})(?:\r?\n|$)/i', $content, $m)) {
             $name = trim($m[1]);
-            if (strlen($name) > 2 && !preg_match('/(Team|Partner|Dears|Sir|All)/i', $name)) {
+            if (strlen($name) > 2 && !preg_match('/^(Team|Commercial|Partner|Sir|All|Pearlcon|ISO)/i', $name)) {
                 return $name;
             }
         }
         if (!empty($fromName)) {
             return $fromName;
         }
-        return 'Unknown Customer';
+        return 'Unknown Contact';
     }
 
     protected function extractCustomerPhone(string $content): ?string
     {
-        if (preg_match('/(?:Phone|Tel|Mobile|Call)\s*[:\.\s]*(\+?\d[\d\s\-\(\)]{7,18}\d)/i', $content, $m)) {
-            return trim($m[1]);
+        if (preg_match('/(?:Phone|Tel|Mobile|Call|T)\s*[:\.\s]*\s*(\+?\d[\d\s\-\(\)]{7,20}\d)/i', $content, $m)) {
+            return trim(preg_replace('/\s+/', ' ', $m[1]));
         }
         return null;
     }
 
     protected function extractCompanyName(string $content, ?string $fromName = null, ?string $fromEmail = null): ?string
     {
-        if (preg_match('/([A-Z0-9\s\.\,\'-]{2,50}\s*(?:Ltd|Limited|A\/S|S\.A\.|NV|GmbH|Inc|LLC|Corp|Co\.))/i', $content, $m)) {
+        if (preg_match('/^([A-Z0-9][A-Za-z0-9\s\.\,\'&-]{2,55}\s+(?:Ltd|Limited|S\.R\.L\.|AG|A\/S|S\.A\.|NV|GmbH|Inc|LLC|Corp|Co\.))$/mi', $content, $m)) {
+            return trim($m[1]);
+        }
+        if (preg_match('/([A-Z0-9][A-Za-z0-9\s\.\,\'&-]{2,50}\s+(?:Ltd|Limited|LLC|GmbH|Inc|Corp))\b/i', $content, $m)) {
             return trim($m[1]);
         }
         if (!empty($fromEmail) && str_contains($fromEmail, '@')) {
@@ -308,40 +532,43 @@ class ShipmentExtractionService
 
     protected function generateSummary(array $data, string $subject): string
     {
-        $type = match ($data['shipment_type'] ?? '') {
-            'sea_fcl' => 'Sea FCL',
-            'sea_lcl' => 'Sea LCL',
-            'air_freight' => 'Air Freight',
-            'road_freight' => 'Road Freight',
-            'reefer' => 'Reefer Container',
-            default => 'General Freight',
-        };
-
-        $commodity = !empty($data['commodity']) ? $this->cleanShortText($data['commodity'], 50) : 'General Cargo';
-        $origin = !empty($data['origin']) ? $this->cleanShortText($data['origin'], 50) : (!empty($data['pol']) ? $this->cleanShortText($data['pol'], 35) : null);
-        $destination = !empty($data['destination']) ? $this->cleanShortText($data['destination'], 50) : (!empty($data['pod']) ? $this->cleanShortText($data['pod'], 35) : null);
-        $incoterms = !empty($data['incoterms']) ? strtoupper($data['incoterms']) : null;
+        $stageMeta = Lead::STAGES[$data['stage'] ?? Lead::STAGE_RFQ] ?? Lead::STAGES[Lead::STAGE_RFQ];
+        $categoryLabel = Lead::CATEGORIES[$data['shipment_type'] ?? 'general'] ?? 'General Procurement';
+        $lineCount = (int) ($data['line_items_count'] ?? 0);
 
         $lines = [];
-        $lines[] = "• Inquiry Mode & Cargo: {$type} inquiry for {$commodity}";
+        $lineSummary = $lineCount > 0 ? "{$lineCount} line item(s)" : ($data['commodity'] ? $this->cleanShortText($data['commodity'], 60) : $this->cleanShortText($subject, 60));
+        $lines[] = "• {$stageMeta['short']} ({$categoryLabel}): {$lineSummary}";
 
-        if ($origin || $destination) {
-            $routeStr = "• Route: " . ($origin ?: 'TBD') . " ➔ " . ($destination ?: 'TBD');
-            if ($incoterms) {
-                $routeStr .= " ({$incoterms} Terms)";
-            }
-            $lines[] = $routeStr;
-        } elseif ($incoterms) {
-            $lines[] = "• Terms: {$incoterms}";
+        $mfgParts = [];
+        if (!empty($data['manufacturer'])) {
+            $mfgParts[] = "OEM/Mfr: " . $this->cleanShortText($data['manufacturer'], 55);
+        }
+        if (!empty($data['part_number'])) {
+            $mfgParts[] = "Part #: " . $this->cleanShortText($data['part_number'], 60);
+        }
+        if (!empty($mfgParts)) {
+            $lines[] = "• " . implode(" | ", $mfgParts);
         }
 
-        $specs = [];
-        if (!empty($data['container_type'])) $specs[] = "Equipment: " . $this->cleanShortText($data['container_type'], 40);
-        if (!empty($data['weight'])) $specs[] = "Weight: " . $this->cleanShortText($data['weight'], 30);
-        if (!empty($data['pallets'])) $specs[] = "Pallets: " . $this->cleanShortText($data['pallets'], 30);
-
-        if (!empty($specs)) {
-            $lines[] = "• Shipment Specs: " . implode(" | ", $specs);
+        $terms = [];
+        if (!empty($data['closing_date'])) {
+            $terms[] = "Closing: {$data['closing_date']}";
+        }
+        if (!empty($data['delivery_location'])) {
+            $terms[] = "Delivery: {$data['delivery_location']}";
+        }
+        if (!empty($data['incoterms'])) {
+            $terms[] = "Terms: {$data['incoterms']}";
+        }
+        if (!empty($data['po_number'])) {
+            $terms[] = "PO: {$data['po_number']}";
+        }
+        if (!empty($data['so_number'])) {
+            $terms[] = "SO: {$data['so_number']}";
+        }
+        if (!empty($terms)) {
+            $lines[] = "• " . implode(" | ", $terms);
         }
 
         return implode("\n", $lines);
@@ -349,9 +576,11 @@ class ShipmentExtractionService
 
     protected function cleanShortText(?string $str, int $limit = 60): string
     {
-        if (empty($str)) return '';
+        if (empty($str)) {
+            return '';
+        }
         $text = html_entity_decode(strip_tags($str), ENT_QUOTES | ENT_HTML5, 'UTF-8');
-        $text = preg_replace('/(Best Regards|Thanks|Subject:|From:|Cc:|To:|Phone:|Email:).*/is', '', $text);
+        $text = preg_replace('/(Kind regards|Warm regards|Best Regards|Thanks|Subject:|From:|Cc:|To:|Phone:|Email:).*/is', '', $text);
         $text = preg_replace('/\s+/', ' ', $text);
         $text = trim($text);
         if (strlen($text) > $limit) {

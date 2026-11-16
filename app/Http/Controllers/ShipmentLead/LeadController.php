@@ -8,6 +8,7 @@ use App\Models\ShipmentLead\EmailAccount;
 use App\Models\ShipmentLead\ExcludedDomain;
 use App\Models\ShipmentLead\Lead;
 use App\Models\ShipmentLead\LeadNote;
+use App\Models\ShipmentLead\VendorQuote;
 use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -16,7 +17,7 @@ class LeadController extends Controller
 {
     public function index(Request $request)
     {
-        $query = Lead::with(['account', 'assignedUser', 'email']);
+        $query = Lead::with(['account', 'assignedUser', 'email'])->withCount('vendorQuotes');
 
         if ($request->filled('search')) {
             $search = $request->search;
@@ -24,9 +25,14 @@ class LeadController extends Controller
                 $q->where('id', 'like', "%{$search}%")
                   ->orWhere('customer_name', 'like', "%{$search}%")
                   ->orWhere('customer_email', 'like', "%{$search}%")
+                  ->orWhere('company_name', 'like', "%{$search}%")
                   ->orWhere('email_subject', 'like', "%{$search}%")
-                  ->orWhere('origin', 'like', "%{$search}%")
-                  ->orWhere('destination', 'like', "%{$search}%");
+                  ->orWhere('part_number', 'like', "%{$search}%")
+                  ->orWhere('manufacturer', 'like', "%{$search}%")
+                  ->orWhere('rfq_reference', 'like', "%{$search}%")
+                  ->orWhere('po_number', 'like', "%{$search}%")
+                  ->orWhere('so_number', 'like', "%{$search}%")
+                  ->orWhere('project_name', 'like', "%{$search}%");
             });
         }
 
@@ -36,9 +42,6 @@ class LeadController extends Controller
 
         if ($request->filled('reply_status')) {
             $query->where('reply_status', $request->reply_status);
-            if ($request->reply_status === 'replied' && !$request->filled('lead_status')) {
-                $query->whereNotIn('lead_status', ['quotation_sent', 'final_lead']);
-            }
         }
 
         if ($request->filled('is_read')) {
@@ -88,13 +91,15 @@ class LeadController extends Controller
 
         $accounts = EmailAccount::all();
         $users = User::all();
+        $stages = Lead::STAGES;
+        $categories = Lead::CATEGORIES;
 
-        return view('shipment_leads.leads.index', compact('leads', 'accounts', 'users'));
+        return view('shipment_leads.leads.index', compact('leads', 'accounts', 'users', 'stages', 'categories'));
     }
 
     public function show($id)
     {
-        $lead = Lead::with(['email.attachments', 'account', 'assignedUser', 'leadNotes.user', 'repliedByAccount'])
+        $lead = Lead::with(['email.attachments', 'account', 'assignedUser', 'leadNotes.user', 'repliedByAccount', 'vendorQuotes'])
             ->findOrFail($id);
 
         $conversation = Email::where('email_account_id', $lead->email_account_id)
@@ -110,9 +115,10 @@ class LeadController extends Controller
             ->get();
 
         $users = User::all();
-        $statuses = ['new', 'quotation_sent', 'final_lead', 'not_replied', 'replied', 'follow_up', 'negotiation', 'booked', 'won', 'lost', 'spam', 'closed'];
+        $stages = Lead::STAGES;
+        $categories = Lead::CATEGORIES;
 
-        return view('shipment_leads.leads.show', compact('lead', 'conversation', 'users', 'statuses'));
+        return view('shipment_leads.leads.show', compact('lead', 'conversation', 'users', 'stages', 'categories'));
     }
 
     public function updateStatus(Request $request, $id)
@@ -122,9 +128,23 @@ class LeadController extends Controller
         ]);
 
         $lead = Lead::findOrFail($id);
-        $lead->update(['lead_status' => $request->lead_status]);
+        $updates = ['lead_status' => $request->lead_status];
 
-        return redirect()->back()->with('success', 'Lead status updated successfully!');
+        if (in_array($request->lead_status, [
+            Lead::STAGE_QUOTATION_SHARING,
+            Lead::STAGE_QUOTATION_APPROVAL,
+            Lead::STAGE_ORDER_CONFIRMATION,
+            Lead::STAGE_ORDER_UPDATES,
+        ], true)) {
+            $updates['reply_status'] = 'replied';
+            if (!$lead->replied_at) {
+                $updates['replied_at'] = now();
+            }
+        }
+
+        $lead->update($updates);
+
+        return redirect()->back()->with('success', 'BI Manager stage updated successfully!');
     }
 
     public function assign(Request $request, $id)
@@ -136,7 +156,7 @@ class LeadController extends Controller
         $lead = Lead::findOrFail($id);
         $lead->update(['assigned_to' => $request->assigned_to]);
 
-        return redirect()->back()->with('success', 'Lead assignment updated!');
+        return redirect()->back()->with('success', 'RFQ owner updated!');
     }
 
     public function addNote(Request $request, $id)
@@ -161,18 +181,83 @@ class LeadController extends Controller
         $lead = Lead::findOrFail($id);
         $lead->update($request->only([
             'customer_name', 'customer_phone', 'company_name',
-            'shipment_type', 'origin', 'destination', 'pol', 'pod',
-            'pickup_address', 'delivery_address', 'commodity',
-            'weight', 'dimensions', 'quantity', 'pallets',
-            'container_type', 'shipment_date', 'incoterms'
+            'shipment_type', 'rfq_reference', 'po_number', 'so_number',
+            'project_name', 'closing_date', 'delivery_location', 'lead_time',
+            'payment_terms', 'manufacturer', 'part_number', 'quantity',
+            'incoterms', 'quoted_amount', 'order_update_status', 'mandatory_requirements',
+            'delivery_address', 'weight', 'dimensions',
         ]));
 
-        return redirect()->back()->with('success', 'Shipment details updated successfully!');
+        return redirect()->back()->with('success', 'RFQ & order specifications updated!');
+    }
+
+    public function storeVendorQuote(Request $request, $id)
+    {
+        $lead = Lead::findOrFail($id);
+
+        $validated = $request->validate([
+            'vendor_name' => 'required|string|max:255',
+            'vendor_email' => 'nullable|email|max:255',
+            'unit_price' => 'nullable|string|max:100',
+            'total_price' => 'required|string|max:100',
+            'currency' => 'required|string|max:16',
+            'lead_time' => 'nullable|string|max:150',
+            'incoterms' => 'nullable|string|max:50',
+            'delivery_cost' => 'nullable|string|max:100',
+            'payment_terms' => 'nullable|string|max:255',
+            'warranty' => 'nullable|string|max:150',
+            'notes' => 'nullable|string|max:1000',
+        ]);
+
+        $validated['lead_id'] = $lead->id;
+        $validated['certificate_of_conformity'] = $request->boolean('certificate_of_conformity');
+
+        VendorQuote::create($validated);
+
+        if ($lead->lead_status === Lead::STAGE_RFQ) {
+            $lead->update(['lead_status' => Lead::STAGE_QUOTATION_SHARING]);
+        }
+
+        return redirect()->back()->with('success', 'Vendor quotation added for comparison!');
+    }
+
+    public function selectVendorQuote($leadId, $quoteId)
+    {
+        $lead = Lead::findOrFail($leadId);
+        $quote = VendorQuote::where('lead_id', $lead->id)->findOrFail($quoteId);
+
+        VendorQuote::where('lead_id', $lead->id)->update(['is_selected' => false]);
+        $quote->update(['is_selected' => true]);
+
+        $updates = [
+            'quoted_amount' => trim($quote->currency . ' ' . $quote->total_price),
+        ];
+        if (!empty($quote->lead_time)) {
+            $updates['lead_time'] = $quote->lead_time;
+        }
+        if (!empty($quote->payment_terms)) {
+            $updates['payment_terms'] = $quote->payment_terms;
+        }
+        if (in_array($lead->lead_status, [Lead::STAGE_RFQ, Lead::STAGE_QUOTATION_SHARING], true)) {
+            $updates['lead_status'] = Lead::STAGE_QUOTATION_APPROVAL;
+        }
+        $lead->update($updates);
+
+        return redirect()->back()->with('success', "Selected quote from {$quote->vendor_name} and advanced stage to Quotation Approval!");
+    }
+
+    public function destroyVendorQuote($leadId, $quoteId)
+    {
+        $lead = Lead::findOrFail($leadId);
+        $quote = VendorQuote::where('lead_id', $lead->id)->findOrFail($quoteId);
+        $quote->delete();
+
+        return redirect()->back()->with('success', 'Vendor quotation removed.');
     }
 
     /**
-     * Mark a lead as "Not a Lead", removing it from all inquiry counts,
-     * with an option to also blacklist the sender domain.
+     * Mark an email as "Not a Business Inquiry", removing it from counts,
+     * with an option to blacklist the sender domain.
      */
     public function markNotLead(Request $request, $id)
     {
@@ -190,7 +275,7 @@ class LeadController extends Controller
                 if (!ExcludedDomain::where('domain', $domain)->exists()) {
                     ExcludedDomain::create([
                         'domain' => $domain,
-                        'description' => "Blacklisted via 'Not a Lead' on Lead #{$lead->id}",
+                        'description' => "Blacklisted via 'Not Relevant' on RFQ #{$lead->id}",
                         'is_active' => true,
                         'created_by' => Auth::id(),
                     ]);
@@ -199,11 +284,11 @@ class LeadController extends Controller
             }
         }
 
-        // Delete associated notes and lead record so it will never count as a lead
         $lead->leadNotes()->delete();
+        $lead->vendorQuotes()->delete();
         $lead->delete();
 
         return redirect()->route('shipment-leads.leads.index')
-            ->with('success', "Lead #{$id} has been marked as Not a Lead and removed from inquiry counts{$addedDomainMsg}!");
+            ->with('success', "Item #{$id} has been removed from BI Manager{$addedDomainMsg}!");
     }
 }

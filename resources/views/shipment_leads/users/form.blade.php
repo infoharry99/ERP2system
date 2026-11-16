@@ -24,7 +24,7 @@
                             {{ $user->exists ? 'Edit User Details' : 'Create Team User' }}
                         </h6>
                         <span class="text-muted" style="font-size: 0.72rem;">
-                            {{ $user->exists ? $user->email : 'Add staff member for handling and assigning shipment leads' }}
+                            {{ $user->exists ? $user->email : 'Add staff member for handling and assigning BI Manager RFQs & orders' }}
                         </span>
                     </div>
                 </div>

@@ -3,16 +3,13 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Admin Login - Globetrotters Logistics</title>
+    <title>Sign In - BI Manager</title>
 
-    <!-- Google Fonts: Plus Jakarta Sans & Playfair Display -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,600;0,700;1,600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 
-    <!-- Bootstrap 5 CSS -->
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
-    <!-- FontAwesome Icons -->
     <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/all.min.css" rel="stylesheet">
 
     <style>
@@ -27,18 +24,13 @@
         }
 
         body {
-            background: linear-gradient(135deg, #e0f2fe 0%, #f0f9ff 100%);
+            background: linear-gradient(135deg, #e0f2fe 0%, #f8fafc 100%);
             min-height: 100vh;
             display: flex;
             align-items: center;
             justify-content: center;
             font-family: 'Plus Jakarta Sans', system-ui, sans-serif;
             color: var(--gt-text-dark);
-        }
-
-        .brand-heading {
-            font-family: 'Playfair Display', Georgia, serif;
-            font-weight: 700;
         }
 
         .login-card {
@@ -54,8 +46,22 @@
         .login-header {
             background: #ffffff;
             border-bottom: 1px solid var(--gt-blue-border);
-            padding: 2.5rem 1.5rem 1.5rem 1.5rem;
+            padding: 2rem 1.5rem 1.5rem 1.5rem;
             text-align: center;
+        }
+
+        .brand-badge {
+            width: 56px;
+            height: 56px;
+            border-radius: 14px;
+            background: linear-gradient(135deg, #0284c7, #2563eb);
+            color: #ffffff;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 1.5rem;
+            box-shadow: 0 8px 16px rgba(2, 132, 199, 0.25);
+            margin-bottom: 0.75rem;
         }
 
         .btn-primary {
@@ -80,8 +86,13 @@
 
     <div class="login-card">
         <div class="login-header">
-            <img src="{{ asset('images/logo.png') }}" alt="Globetrotters Logo" class="img-fluid mb-2" style="max-height: 75px; width: auto;">
-            <div class="small fw-bold text-uppercase text-secondary" style="letter-spacing: 1px; font-size: 0.75rem;">Shipment Leads CRM</div>
+            <div class="brand-badge">
+                <i class="fa-solid fa-handshake"></i>
+            </div>
+            <h4 class="fw-bold m-0 text-dark">BI Manager</h4>
+            <div class="small fw-semibold text-secondary mt-1" style="font-size: 0.78rem;">
+                Smart RFQ, Quotation &amp; Order Interaction Platform
+            </div>
         </div>
 
         <div class="p-4 p-md-5">
@@ -106,7 +117,7 @@
             <form method="POST" action="{{ route('login') }}">
                 @csrf
                 <div class="mb-3">
-                    <label class="form-label font-weight-bold text-dark">Email Address</label>
+                    <label class="form-label fw-semibold text-dark">Email Address</label>
                     <div class="input-group">
                         <span class="input-group-text bg-light border-end-0"><i class="fa-solid fa-envelope text-primary"></i></span>
                         <input type="email" name="email" class="form-control border-start-0" placeholder="admin@company.com" value="{{ old('email') }}" required autofocus>
@@ -114,7 +125,7 @@
                 </div>
 
                 <div class="mb-3">
-                    <label class="form-label font-weight-bold text-dark">Password</label>
+                    <label class="form-label fw-semibold text-dark">Password</label>
                     <div class="input-group">
                         <span class="input-group-text bg-light border-end-0"><i class="fa-solid fa-lock text-primary"></i></span>
                         <input type="password" name="password" class="form-control border-start-0" placeholder="••••••••" required>
@@ -130,8 +141,8 @@
                     </div>
                 </div>
 
-                <button type="submit" class="btn btn-primary w-100 font-weight-bold">
-                    <i class="fa-solid fa-right-to-bracket me-1"></i> Sign In
+                <button type="submit" class="btn btn-primary w-100 fw-semibold">
+                    <i class="fa-solid fa-right-to-bracket me-1"></i> Sign In to BI Manager
                 </button>
             </form>
 
@@ -140,7 +151,6 @@
                     <i class="fa-solid fa-arrow-left me-1"></i> Back to Public Status Board
                 </a>
             </div>
-
         </div>
     </div>
 

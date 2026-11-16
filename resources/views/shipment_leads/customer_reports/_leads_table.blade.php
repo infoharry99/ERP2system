@@ -1,126 +1,90 @@
 <div class="table-responsive">
-    <table class="table table-hover align-middle m-0" style="font-size: 0.8125rem;">
-        <thead class="table-light text-muted" style="font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.5px;">
+    <table class="table table-hover align-middle mb-0" style="font-size: 0.8125rem;">
+        <thead class="table-light">
             <tr>
-                <th style="width: 100px;"># / Date</th>
-                <th style="min-width: 250px;">Subject & AI Summary</th>
-                <th style="width: 160px;">Route</th>
-                <th style="width: 90px;">Type</th>
-                <th style="width: 140px;">Mailbox</th>
-                <th style="width: 130px;">Status</th>
-                <th class="text-center" style="width: 90px;">Action</th>
+                <th style="width: 110px;">Ref / Date</th>
+                <th>Subject &amp; Summary</th>
+                <th>Manufacturer / Part #</th>
+                <th>Category</th>
+                <th>Closing Date</th>
+                <th>Mailbox</th>
+                <th>BI Stage</th>
+                <th class="text-center" style="width: 100px;">Action</th>
             </tr>
         </thead>
         <tbody>
             @forelse($tabLeads as $lead)
-                <tr class="{{ $lead->reply_status === 'not_replied' ? 'bg-light-subtle' : '' }}">
-                    <!-- # & Date -->
+                @php
+                    $meta = $lead->stage_meta;
+                    $rowNum = $tabLeads->count() - $loop->index;
+                @endphp
+                <tr>
                     <td>
-                        <div class="d-flex align-items-center gap-1.5">
-                            @if(!$lead->is_read)
-                                <span class="d-inline-block rounded-circle bg-primary" style="width: 7px; height: 7px; min-width: 7px;" title="Unread in Mailbox"></span>
-                            @endif
-                            <a href="{{ route('shipment-leads.leads.show', $lead->id) }}" class="fw-bold text-decoration-none {{ !$lead->is_read ? 'text-primary' : 'text-dark' }}">
-                                #{{ $lead->id }}
-                            </a>
+                        <div class="fw-bold text-primary" style="font-size: 0.78rem;">
+                            {{ $lead->rfq_reference ?: ('#' . $rowNum) }}
                         </div>
-                        <div class="text-muted" style="font-size: 0.7rem; white-space: nowrap;">
-                            @if($lead->received_date)
-                                {{ \Carbon\Carbon::parse($lead->received_date)->timezone('Europe/London')->format('M d, H:i') }}
-                            @else
-                                -
-                            @endif
+                        <div class="text-muted" style="font-size: 0.72rem;">
+                            {{ $lead->inquiry_date ? $lead->inquiry_date->timezone('Europe/London')->format('d M Y H:i') : ($lead->created_at ? $lead->created_at->format('d M Y') : '-') }}
                         </div>
                     </td>
 
-                    <!-- Subject & Summary -->
-                    <td>
-                        <a href="{{ route('shipment-leads.leads.show', $lead->id) }}" class="text-decoration-none text-truncate d-block fw-semibold {{ !$lead->is_read ? 'text-dark' : 'text-secondary' }}" style="max-width: 380px;" title="{{ $lead->email_subject }}">
-                            {{ $lead->email_subject ?: '(No Subject)' }}
+                    <td style="max-width: 340px;">
+                        <a href="{{ route('shipment-leads.leads.show', $lead->id) }}" class="fw-bold text-dark text-decoration-none d-block text-truncate" title="{{ $lead->email_subject ?: ($lead->rawEmail?->subject ?? 'No Subject') }}">
+                            {{ $lead->email_subject ?: ($lead->rawEmail?->subject ?? 'No Subject') }}
                         </a>
                         @if($lead->ai_summary)
-                            <div class="text-secondary text-truncate" style="font-size: 0.72rem; max-width: 380px;" title="{{ $lead->ai_summary }}">
-                                <i class="fa-solid fa-wand-magic-sparkles text-primary me-1" style="font-size: 0.65rem;"></i>{{ $lead->ai_summary }}
+                            <div class="text-muted text-truncate" style="font-size: 0.74rem;" title="{{ $lead->ai_summary }}">
+                                {{ Str::limit(str_replace(["\r", "\n"], ' ', $lead->ai_summary), 95) }}
                             </div>
                         @endif
                     </td>
 
-                    <!-- Route -->
-                    <td>
-                        @if($lead->origin || $lead->destination)
-                            <div class="d-inline-flex align-items-center px-2 py-0.5 rounded bg-light border text-truncate" style="font-size: 0.74rem; max-width: 170px;" title="{{ ($lead->origin ?: 'TBD') . ' → ' . ($lead->destination ?: 'TBD') }}">
-                                <span class="fw-semibold text-dark text-truncate">{{ $lead->origin ?: 'TBD' }}</span>
-                                <i class="fa-solid fa-arrow-right text-muted mx-1" style="font-size: 0.6rem;"></i>
-                                <span class="fw-semibold text-dark text-truncate">{{ $lead->destination ?: 'TBD' }}</span>
-                            </div>
-                        @else
-                            <span class="text-muted" style="font-size: 0.75rem;">-</span>
-                        @endif
+                    <td style="font-size: 0.76rem;">
+                        <div class="fw-semibold text-dark">{{ $lead->manufacturer ?: '-' }}</div>
+                        <div class="text-muted">
+                            {{ $lead->part_number ?: ($lead->po_number ?: ($lead->so_number ?: '-')) }}
+                            @if(($lead->line_items_count ?? 0) > 1)
+                                <span class="badge bg-light text-primary border ms-1">{{ $lead->line_items_count }} items</span>
+                            @endif
+                        </div>
                     </td>
 
-                    <!-- Type -->
                     <td>
-                        <span class="badge rounded-pill bg-light text-secondary border px-2 py-0.5" style="font-size: 0.72rem;">
-                            {{ $lead->shipment_type_label }}
+                        <span class="badge bg-light text-dark border" style="font-size: 0.72rem;">
+                            {{ $lead->category_label }}
                         </span>
                     </td>
 
-                    <!-- Mailbox -->
-                    <td>
-                        <div class="text-muted text-truncate" style="font-size: 0.72rem; max-width: 140px;" title="{{ $lead->account->email ?? 'N/A' }}">
-                            <i class="fa-regular fa-envelope me-1 text-secondary"></i>{{ $lead->account->email ?? 'N/A' }}
-                        </div>
+                    <td style="font-size: 0.76rem;">
+                        {{ $lead->closing_date ?: '-' }}
                     </td>
 
-                    <!-- Status Badges -->
-                    <td>
-                        <div class="d-flex flex-column gap-1 align-items-start">
-                            <!-- Lead Funnel Stage Badge -->
-                            @if($lead->lead_status === 'final_lead')
-                                <span class="badge rounded-pill px-2 py-0.5" style="background-color: #ede9fe; color: #6d28d9; border: 1px solid #c4b5fd; font-weight: 600; font-size: 0.7rem;" title="Final Lead (QGLT + GLT)">
-                                    <i class="fa-solid fa-flag-checkered me-1" style="font-size: 0.6rem;"></i>Final Lead
-                                </span>
-                            @elseif($lead->lead_status === 'quotation_sent')
-                                <span class="badge rounded-pill px-2 py-0.5" style="background-color: #fef3c7; color: #b45309; border: 1px solid #fde68a; font-weight: 600; font-size: 0.7rem;" title="Quotation Sent (QGLT)">
-                                    <i class="fa-solid fa-file-invoice-dollar me-1" style="font-size: 0.6rem;"></i>Quotation Sent
-                                </span>
-                            @elseif($lead->lead_status === 'new')
-                                <span class="badge rounded-pill px-2 py-0.5" style="background-color: #e0f2fe; color: #0369a1; border: 1px solid #bae6fd; font-weight: 600; font-size: 0.7rem;" title="New Lead">
-                                    <i class="fa-solid fa-sparkles me-1" style="font-size: 0.6rem;"></i>New Lead
-                                </span>
-                            @else
-                                <span class="badge rounded-pill bg-light text-secondary border px-2 py-0.5" style="font-size: 0.7rem;">
-                                    {{ str_replace('_', ' ', $lead->lead_status) }}
-                                </span>
-                            @endif
-
-                            <!-- Replied Badge -->
-                            @if($lead->reply_status === 'replied')
-                                @if(!in_array($lead->lead_status, ['quotation_sent', 'final_lead']))
-                                    <span class="badge rounded-pill px-2 py-0.5" style="background-color: #ecfdf5; color: #059669; border: 1px solid #a7f3d0; font-size: 0.68rem; font-weight: 600;">
-                                        <i class="fa-solid fa-circle-check me-1"></i>Replied
-                                    </span>
-                                @endif
-                            @else
-                                <span class="badge rounded-pill px-2 py-0.5" style="background-color: #fff1f2; color: #e11d48; border: 1px solid #fecdd3; font-size: 0.68rem; font-weight: 600;">
-                                    <i class="fa-solid fa-circle-exclamation me-1"></i>Not Replied
-                                </span>
-                            @endif
-                        </div>
+                    <td style="font-size: 0.75rem;">
+                        <span class="text-muted">{{ $lead->account?->email ?? '-' }}</span>
                     </td>
 
-                    <!-- Action -->
+                    <td>
+                        <span class="badge rounded-pill" style="background-color: {{ $meta['bg'] }}; color: {{ $meta['color'] }}; border: 1px solid {{ $meta['color'] }}30; font-size: 0.72rem;">
+                            {{ $meta['short'] }}
+                        </span>
+                        @if($lead->is_replied)
+                            <div class="text-success mt-1" style="font-size: 0.68rem;">
+                                <i class="fa-solid fa-reply me-1"></i>Replied
+                            </div>
+                        @endif
+                    </td>
+
                     <td class="text-center">
-                        <a href="{{ route('shipment-leads.leads.show', $lead->id) }}" class="btn btn-outline-primary btn-sm px-2.5 py-1" style="border-radius: 6px; font-size: 0.75rem; font-weight: 600;" title="Open Lead Details">
-                            <i class="fa-solid fa-arrow-up-right-from-square me-1"></i> Open
+                        <a href="{{ route('shipment-leads.leads.show', $lead->id) }}" class="btn btn-outline-primary btn-sm px-2 py-1" style="border-radius: 6px; font-size: 0.74rem;">
+                            <i class="fa-solid fa-eye me-1"></i>View
                         </a>
                     </td>
                 </tr>
             @empty
                 <tr>
-                    <td colspan="7" class="text-center py-4 text-muted">
-                        <i class="fa-solid fa-folder-open fa-2x mb-2 text-secondary opacity-50 d-block"></i>
-                        <p class="m-0 fw-semibold" style="font-size: 0.85rem;">No leads in this category for this customer.</p>
+                    <td colspan="8" class="text-center py-5 text-muted">
+                        <i class="fa-regular fa-folder-open fa-2x mb-2 d-block opacity-50"></i>
+                        {{ $emptyMessage ?? 'No interactions available.' }}
                     </td>
                 </tr>
             @endforelse

@@ -13,6 +13,14 @@ class LeadService
     protected ShipmentExtractionService $extractionService;
     protected OpenAiLeadExtractionService $openAiService;
 
+    protected const STAGE_ORDER = [
+        Lead::STAGE_RFQ => 1,
+        Lead::STAGE_QUOTATION_SHARING => 2,
+        Lead::STAGE_QUOTATION_APPROVAL => 3,
+        Lead::STAGE_ORDER_CONFIRMATION => 4,
+        Lead::STAGE_ORDER_UPDATES => 5,
+    ];
+
     public function __construct(
         ShipmentExtractionService $extractionService,
         OpenAiLeadExtractionService $openAiService
@@ -31,34 +39,43 @@ class LeadService
         $subject = $email->subject ?? '';
         $bodyText = $email->body_text ?: strip_tags($email->body_html ?? '');
 
-        // 1. HARD EXCLUSION: Reject internal emails, financial/invoices, admin/memberships, newsletters, marketing, operations
+        // 1. HARD EXCLUSION: Reject excluded domains/keywords, internal emails, automated spam, bounces, newsletters
         if ($this->isNonLeadEmail($email, $subject, $bodyText)) {
-            Log::info("Filter classified email ID #{$email->id} (Subject: '{$subject}', Sender: '{$email->from_email}') as NON-INQUIRY / NON-LEAD. Skipping lead creation.");
+            Log::info("Filter classified email ID #{$email->id} (Subject: '{$subject}', Sender: '{$email->from_email}') as NON-BUSINESS / EXCLUDED. Skipping.");
             return null;
         }
 
-        // Prevent duplicate leads if a lead with the same email subject already exists
+        // Prevent duplicate records for the same normalized email subject thread; advance stage if applicable
         $existingLeadBySubject = $this->findExistingLeadBySubject($subject, $email);
         if ($existingLeadBySubject) {
-            $newStage = Lead::detectSubjectStage($subject);
+            $detectedStage = Lead::detectBusinessStage($subject, $bodyText, $email->direction ?? 'incoming');
+            $currentRank = self::STAGE_ORDER[$existingLeadBySubject->lead_status] ?? 0;
+            $newRank = self::STAGE_ORDER[$detectedStage] ?? 0;
+
             $stageUpdates = [];
-            if ($newStage === 'final_lead' && $existingLeadBySubject->lead_status !== 'final_lead') {
-                $stageUpdates['lead_status'] = 'final_lead';
-                $stageUpdates['email_subject'] = $subject;
-            } elseif ($newStage === 'quotation_sent' && in_array($existingLeadBySubject->lead_status, ['new', 'not_replied', 'replied'])) {
-                $stageUpdates['lead_status'] = 'quotation_sent';
+            if ($newRank > $currentRank) {
+                $stageUpdates['lead_status'] = $detectedStage;
                 $stageUpdates['email_subject'] = $subject;
             }
+
+            // Backfill PO / SO / order update status if newly present in thread email
+            $extractedUpdate = $this->extractionService->extract($subject, $bodyText, $email->from_name, $email->from_email, $email->direction ?? 'incoming');
+            foreach (['po_number', 'so_number', 'rfq_reference', 'quoted_amount', 'order_update_status', 'lead_time', 'payment_terms'] as $field) {
+                if (empty($existingLeadBySubject->$field) && !empty($extractedUpdate[$field])) {
+                    $stageUpdates[$field] = $extractedUpdate[$field];
+                }
+            }
+
             if (!empty($stageUpdates)) {
                 $existingLeadBySubject->update($stageUpdates);
             }
 
-            Log::info("Lead with same email subject already exists (Lead ID #{$existingLeadBySubject->id}, Subject: '{$existingLeadBySubject->email_subject}'). Skipping duplicate lead creation for Email ID #{$email->id}.");
+            Log::info("BI Interaction with same subject already exists (ID #{$existingLeadBySubject->id}). Merged/updated stage.");
             return $existingLeadBySubject;
         }
 
         $extracted = null;
-        $isGenuineLead = false;
+        $isGenuineBusinessInteraction = false;
 
         // 2. Try AI-powered OpenAI Extraction if API Key is configured
         if ($this->openAiService->isConfigured()) {
@@ -71,11 +88,11 @@ class LeadService
 
             if ($aiResult !== null) {
                 if (empty($aiResult['is_shipment_lead'])) {
-                    Log::info("OpenAI classified email ID #{$email->id} (Subject: '{$subject}') as NORMAL/NON-INQUIRY EMAIL. Skipping lead creation.");
+                    Log::info("OpenAI classified email ID #{$email->id} (Subject: '{$subject}') as NON-BUSINESS EMAIL. Skipping.");
                     return null;
                 }
 
-                $isGenuineLead = true;
+                $isGenuineBusinessInteraction = true;
                 $extracted = $aiResult;
             }
         }
@@ -86,19 +103,28 @@ class LeadService
                 $subject,
                 $bodyText,
                 $email->from_name,
-                $email->from_email
+                $email->from_email,
+                $email->direction ?? 'incoming'
             );
 
-            $isGenuineLead = $this->isShipmentInquiry($extracted, $subject, $bodyText);
+            $isGenuineBusinessInteraction = $this->isShipmentInquiry($extracted, $subject, $bodyText);
         }
 
-        // Skip non-shipment / normal emails
-        if (!$isGenuineLead) {
-            Log::info("Rule filter classified email ID #{$email->id} (Subject: '{$subject}') as NON-INQUIRY. Skipping lead creation.");
+        if (!$isGenuineBusinessInteraction) {
+            Log::info("Rule filter classified email ID #{$email->id} (Subject: '{$subject}') as NON-BUSINESS EMAIL. Skipping.");
             return null;
         }
 
         $sanitizedContent = $this->sanitizeHtml($email->body_html ?: nl2br(e($bodyText)));
+        $stage = $extracted['stage'] ?? Lead::detectBusinessStage($subject, $bodyText, $email->direction ?? 'incoming');
+        if (!array_key_exists($stage, Lead::STAGES)) {
+            $stage = Lead::detectBusinessStage($subject, $bodyText, $email->direction ?? 'incoming');
+        }
+
+        $lineItems = $extracted['line_items'] ?? [];
+        if (!is_array($lineItems)) {
+            $lineItems = [];
+        }
 
         $lead = Lead::create([
             'email_id' => $email->id,
@@ -108,12 +134,28 @@ class LeadService
             'customer_phone' => $extracted['customer_phone'] ?? null,
             'company_name' => $extracted['company_name'] ?? null,
             'email_subject' => $email->subject ?? 'No Subject',
+            'rfq_reference' => $extracted['rfq_reference'] ?? null,
+            'po_number' => $extracted['po_number'] ?? null,
+            'so_number' => $extracted['so_number'] ?? null,
+            'project_name' => $extracted['project_name'] ?? null,
+            'closing_date' => $extracted['closing_date'] ?? null,
+            'delivery_location' => $extracted['delivery_location'] ?? null,
+            'lead_time' => $extracted['lead_time'] ?? null,
+            'payment_terms' => $extracted['payment_terms'] ?? null,
+            'manufacturer' => $extracted['manufacturer'] ?? null,
+            'part_number' => $extracted['part_number'] ?? null,
+            'line_items' => $lineItems,
+            'line_items_count' => count($lineItems),
+            'mandatory_requirements' => $extracted['mandatory_requirements'] ?? null,
+            'quoted_amount' => $extracted['quoted_amount'] ?? null,
+            'order_update_status' => $extracted['order_update_status'] ?? null,
+            'interaction_role' => ($stage === Lead::STAGE_QUOTATION_SHARING) ? 'vendor_quote' : 'buyer_rfq',
             'ai_summary' => $extracted['ai_summary'] ?? null,
             'original_content' => $sanitizedContent,
             'received_date' => $email->received_at ?? $email->created_at,
-            'shipment_type' => $extracted['shipment_type'] ?? 'unknown',
+            'shipment_type' => $extracted['shipment_type'] ?? 'general',
             'origin' => $extracted['origin'] ?? null,
-            'destination' => $extracted['destination'] ?? null,
+            'destination' => $extracted['destination'] ?? ($extracted['delivery_location'] ?? null),
             'pol' => $extracted['pol'] ?? null,
             'pod' => $extracted['pod'] ?? null,
             'pickup_address' => $extracted['pickup_address'] ?? null,
@@ -124,41 +166,42 @@ class LeadService
             'quantity' => $extracted['quantity'] ?? null,
             'pallets' => $extracted['pallets'] ?? null,
             'container_type' => $extracted['container_type'] ?? null,
-            'shipment_date' => $extracted['shipment_date'] ?? null,
+            'shipment_date' => $extracted['shipment_date'] ?? ($extracted['closing_date'] ?? null),
             'incoterms' => $extracted['incoterms'] ?? null,
-            'lead_status' => Lead::detectSubjectStage($email->subject ?? ''),
+            'lead_status' => $stage,
             'reply_status' => 'not_replied',
             'is_read' => (bool) ($email->is_read ?? false),
         ]);
 
-        Log::info("Created Genuine Shipment Lead ID #{$lead->id} from Email ID #{$email->id}");
+        Log::info("Created BI Manager Interaction ID #{$lead->id} (Stage: {$stage}) from Email ID #{$email->id}");
 
         return $lead;
     }
 
     /**
-     * Determine if an incoming email is definitely NOT a shipment lead.
+     * Determine if an incoming email is definitely NOT a BI Manager business interaction.
+     * Note: Order Updates (dispatch, delivery, payment advice/confirmation) and PO/SO emails ARE valid business emails.
      */
-    public function isNonLeadEmail(?Email $email, string $subject, string $bodyText, ?string $senderEmail = null): bool
+    public function isNonLeadEmail(?Email $email, string $subject, string $bodyText, ?string $senderEmail = null, ?string $mailboxEmail = null): bool
     {
         $fromEmail = strtolower(trim($senderEmail ?? $email->from_email ?? ''));
         $subjectLower = strtolower(trim($subject));
         $fullContent = $subjectLower . ' ' . strtolower(trim($bodyText));
 
-        // 0. Excluded Domains table check (e.g. mesk.com, maersk.com)
+        // 0. Excluded Domains table check
         if (!empty($fromEmail) && ExcludedDomain::isDomainExcluded($fromEmail)) {
-            Log::info("Filter classified email from '{$fromEmail}' as EXCLUDED DOMAIN. Skipping lead creation.");
+            Log::info("Filter classified email from '{$fromEmail}' as EXCLUDED DOMAIN.");
             return true;
         }
 
         // 0.1 Excluded Subject Keywords / Phrases check
         if (!empty($subject) && ExcludedKeyword::isSubjectExcluded($subject)) {
-            Log::info("Filter classified email (Subject: '{$subject}') as EXCLUDED KEYWORD/PHRASE. Skipping lead creation.");
+            Log::info("Filter classified email (Subject: '{$subject}') as EXCLUDED KEYWORD/PHRASE.");
             return true;
         }
 
         // 1. Internal colleague emails (sender domain matches mailbox account domain)
-        $accountEmail = strtolower(trim($email->account->email ?? ''));
+        $accountEmail = strtolower(trim($mailboxEmail ?? $email?->account?->email ?? ''));
         if (!empty($accountEmail) && str_contains($accountEmail, '@') && str_contains($fromEmail, '@')) {
             $accDomain = substr(strrchr($accountEmail, "@"), 1);
             $fromDomain = substr(strrchr($fromEmail, "@"), 1);
@@ -166,43 +209,22 @@ class LeadService
                 return true;
             }
         }
-        if (str_ends_with($fromEmail, '@globetrottersltd.com') || str_ends_with($fromEmail, '@globetrotters.co.uk')) {
+
+        // 2. Automated system, newsletter, no-reply, marketing senders
+        if (preg_match('/^(noreply|no-reply|donotreply|mailer-daemon|postmaster|bounce|news|newsletter|marketing|agencymanagement|support)@/i', $fromEmail)) {
+            return true;
+        }
+        if (str_contains($fromEmail, 'report.') || str_contains($fromEmail, 'hmrc.gov.uk')) {
             return true;
         }
 
-        // 2. Automated system, newsletter, no-reply, report senders
-        if (preg_match('/^(noreply|no-reply|donotreply|notification|notifications|mailer-daemon|postmaster|bounce|news|newsletter|marketing|agencymanagement|billing|accounts|invoice|invoices|support)@/i', $fromEmail)) {
-            return true;
-        }
-        if (str_contains($fromEmail, 'report.') || str_contains($fromEmail, 'e.maersk.com') || str_contains($fromEmail, 'wcabroadcast.com') || str_contains($fromEmail, 'iata.org') || str_contains($fromEmail, 'hmrc.gov.uk') || str_contains($fromEmail, 'messages.ee.co.uk')) {
-            return true;
-        }
-
-        // 3. Financial, Payments, Invoices, Statements, Reminders, Banking
-        $financePattern = '/\b(payment|statement|soa\b|bank\s+confirmation|outstanding|invoice|receipt|overdue|remittance|payroll|american\s+express|credit\s+note|unpaid|tax\s+invoice|due\s+reminder|wire\s+transfer|prepayment\s+advice|balance\s+payable)\b/i';
-        if (preg_match($financePattern, $subjectLower)) {
-            return true;
-        }
-
-        // 4. Admin, Insurance, Legal, Membership, Document Signing, KYC
-        $adminPattern = '/\b(membership|insurance|trade\s+credit|agreement|contract|e-stamp|sign\s+plus|due\s+diligence|kyc|certificate|subscription|password\s+reset|verification|wolverine|marvel)\b/i';
+        // 3. Admin, Membership renewals, HR, Document Signing, Marketing blasts
+        $adminPattern = '/\b(membership\s+renewal|e-stamp|sign\s+plus|password\s+reset|job\s+application|unsubscribe|webinar|monthly\s+report|weekly\s+report|market\s+report|holiday\s+notice)\b/i';
         if (preg_match($adminPattern, $subjectLower)) {
             return true;
         }
 
-        // 5. Operations updates (Already booked, Pre-alerts, Arrival notices, Delivery orders)
-        $opsPattern = '/\b(pre\s*alert|pre-alert|booking\s+confirmation|arrival\s+notice|delivery\s+order|shipping\s+instruction|bl\s+draft|draft\s+bl|hbl\s+draft|shipment\s+clearance)\b/i';
-        if (preg_match($opsPattern, $subjectLower)) {
-            return true;
-        }
-
-        // 6. Newsletters & Market Updates
-        $marketingPattern = '/\b(monthly\s+report|weekly\s+report|market\s+report|market\s+update|advisory|insights|are\s+you\s+prepared|holiday\s+notice|customer\s+advisory|webinar|partner\s+in)\b/i';
-        if (preg_match($marketingPattern, $subjectLower)) {
-            return true;
-        }
-
-        // 7. General system / test spam
+        // 4. General system / test spam / OOO
         if (preg_match('/(undeliverable|delivery status notification|mail delivery system|out of office|auto-reply|autoreply|password reset|verify your email|faltu|test email)/i', $fullContent)) {
             return true;
         }
@@ -211,32 +233,36 @@ class LeadService
     }
 
     /**
-     * Determine if an incoming email is a genuine shipment inquiry (Rule-based Fallback).
+     * Determine if an email belongs to the 5-step BI Manager workflow:
+     * 1. RFQ (Request for Quotation)
+     * 2. Quotation Sharing
+     * 3. Quotation Approval
+     * 4. Final Order Confirmation (PO / SO)
+     * 5. Order Updates (processing, dispatch, delivery, payment)
      */
     public function isShipmentInquiry(array $extracted, string $subject, string $bodyText): bool
     {
-        $subjectLower = strtolower($subject);
         $content = strtolower($subject . ' ' . $bodyText);
 
-        // 1. MUST HAVE: Inquiry Intent (RFQ, Quote, Rate, Pricing, Enquiry, QGLT)
-        $hasInquiryIntent = (bool) preg_match('/\b(rfq|quote|quotation|rate|rates|pricing|cost|charges|inquiry|enquiry|enq\b|request|tariff)\b/i', $subjectLower)
-            || (bool) preg_match('/(?<![A-Za-z0-9])(rfq|qglt)/i', $subjectLower)
-            || (bool) preg_match('/\b(please quote|quote request|rate request|rfq|quotation|pricing for|freight cost|best quote|air freight rate|ocean freight rate|fcl rate|lcl rate|enquiry below|inquiry below|charges for the enquiry|freight charges)\b/i', $content);
+        // 1. RFQ / Quotation / Approval / Order Confirmation / Order Update intent
+        $hasBiIntent = (bool) preg_match(
+            '/\b(rfq|request\s+for\s+quotation|quote|quotation|enquiry|inquiry|best\s+prices|provide\s+your\s+offer|closing\s+date|deadline|price\s+offer|commercial\s+offer|proforma|quotation\s+approv|quote\s+approv|accept(?:ed)?\s+your\s+quot|purchase\s+order|sales\s+order|order\s+confirmation|\bpo\b|\bso\b|order\s+update|dispatched|dispatch\s+notice|delivery\s+update|tracking\s+number|payment\s+advice|payment\s+confirmation|remittance|invoice\s+paid|qglt)\b/i',
+            $content
+        );
 
-        if (!$hasInquiryIntent) {
+        if (!$hasBiIntent) {
             return false;
         }
 
-        // 2. MUST HAVE: At least one concrete logistics specification
-        // Container equipment, weight/volume, incoterm, or valid ports
-        $hasEquipment = !empty($extracted['container_type']) || (bool) preg_match('/\b(20\'|40\'|20ft|40ft|gp|hc|hq|fcl|lcl|reefer|teu|cbm)\b/i', $content);
-        $hasWeight = !empty($extracted['weight']) || !empty($extracted['pallets']) || (bool) preg_match('/\b(kg|kgs|ton|tons|pallets|gross weight|dimensions)\b/i', $content);
-        $hasIncoterms = !empty($extracted['incoterms']);
-        $hasRoute = (!empty($extracted['pol']) && !empty($extracted['pod']))
-            || (!empty($extracted['origin']) && !empty($extracted['destination']))
-            || (!empty($extracted['pickup_address']) || !empty($extracted['delivery_address']));
+        // 2. Concrete commercial / product / order specification
+        $hasLineItems = !empty($extracted['line_items']);
+        $hasPartOrMfg = !empty($extracted['part_number']) || !empty($extracted['manufacturer']);
+        $hasRefs = !empty($extracted['rfq_reference']) || !empty($extracted['po_number']) || !empty($extracted['so_number']);
+        $hasTermsOrLoc = !empty($extracted['incoterms']) || !empty($extracted['delivery_location']) || !empty($extracted['closing_date']) || !empty($extracted['payment_terms']);
+        $hasQuantityOrSpec = !empty($extracted['quantity']) || !empty($extracted['weight']) || !empty($extracted['quoted_amount']) || !empty($extracted['order_update_status']);
+        $hasProcurementSignals = (bool) preg_match('/\b(part\s*no|part\s*number|manufacturer|oem|uom|quantity|line\s+item|sl\.?\s*no|lead\s+time|certificate\s+of\s+conformity|datasheet|purchase\s+order|sales\s+order|order\s+confirmation|quotation\s+approv|dispatch|delivery|payment\s+(?:advice|confirmation|received|terms)|remittance|unit\s+price|\d+\s*(?:pcs?|pieces?|ea|nos|sets?|units?))\b/i', $content);
 
-        return $hasEquipment || $hasWeight || $hasIncoterms || $hasRoute;
+        return $hasLineItems || $hasPartOrMfg || $hasRefs || $hasTermsOrLoc || $hasQuantityOrSpec || $hasProcurementSignals;
     }
 
     public function sanitizeHtml(?string $html): string
@@ -263,20 +289,18 @@ class LeadService
 
         $cleaned = trim($subject);
 
-        // Repeatedly remove Re:, Fwd:, FW:, Aw:, Sv:, Vs: and tags like [External], [EXT], [Spam]
         $pattern = '/^(\s*(\[(external|ext|spam)\]|(re|fwd|fw|sv|vs|aw)\s*(\[\d+\])?\s*:)\s*)+/i';
         while (preg_match($pattern, $cleaned)) {
             $cleaned = preg_replace($pattern, '', $cleaned);
         }
 
-        // Collapse multiple whitespace characters into a single space
         $cleaned = preg_replace('/\s+/', ' ', $cleaned);
 
         return strtolower(trim($cleaned));
     }
 
     /**
-     * Find an existing lead with the same email subject.
+     * Find an existing interaction with the same email subject.
      */
     public function findExistingLeadBySubject(?string $subject, ?Email $email = null): ?Lead
     {
@@ -294,22 +318,19 @@ class LeadService
         $genericSubjects = ['no subject', '(no subject)', 'none'];
         if (in_array($normalized, $genericSubjects, true)) {
             if ($email) {
-                // If generic subject, only match if same sender
                 return Lead::whereRaw('LOWER(customer_email) = ?', [strtolower(trim($email->from_email))])
-                    ->where(function ($q) use ($rawTrimmed) {
-                        $q->whereRaw('LOWER(TRIM(email_subject)) = ?', [strtolower($rawTrimmed)]);
-                    })->latest('received_date')->first();
+                    ->whereRaw('LOWER(TRIM(email_subject)) = ?', [strtolower($rawTrimmed)])
+                    ->latest('received_date')
+                    ->first();
             }
             return null;
         }
 
-        // 1. Direct match on raw email_subject (case-insensitive)
         $directMatch = Lead::whereRaw('LOWER(TRIM(email_subject)) = ?', [strtolower($rawTrimmed)])->first();
         if ($directMatch) {
             return $directMatch;
         }
 
-        // 2. Scan leads by normalized subject
         $leads = Lead::whereNotNull('email_subject')->get();
         foreach ($leads as $lead) {
             $leadNorm = self::normalizeSubject($lead->email_subject);
@@ -317,7 +338,6 @@ class LeadService
                 return $lead;
             }
 
-            // If the normalized subjects are related on the same thread (e.g. QGLT or GLT code was appended)
             if (strlen($leadNorm) >= 15 && strlen($normalized) >= 15) {
                 if ($email && !empty($email->from_email) && !empty($lead->customer_email)
                     && strtolower(trim($email->from_email)) === strtolower(trim($lead->customer_email))) {
@@ -334,12 +354,10 @@ class LeadService
 
     /**
      * Deduplicate existing leads by email subject (merges notes/data and removes duplicates).
-     *
-     * @return int Number of duplicate leads removed
      */
     public function deduplicateExistingLeads(): int
     {
-        $leads = Lead::with('leadNotes')->orderBy('id', 'asc')->get();
+        $leads = Lead::with(['leadNotes', 'vendorQuotes'])->orderBy('id', 'asc')->get();
         $seen = [];
         $deletedCount = 0;
 
@@ -352,18 +370,19 @@ class LeadService
             if (isset($seen[$normalized])) {
                 $primaryLead = $seen[$normalized];
 
-                // Reassign any notes from duplicate lead to primary lead
                 foreach ($lead->leadNotes as $note) {
                     $note->update(['lead_id' => $primaryLead->id]);
                 }
+                foreach ($lead->vendorQuotes as $quote) {
+                    $quote->update(['lead_id' => $primaryLead->id]);
+                }
 
-                // Copy over any missing extracted fields from duplicate to primary
                 $fieldsToBackfill = [
-                    'origin', 'destination', 'shipment_type', 'pol', 'pod',
-                    'pickup_address', 'delivery_address', 'commodity', 'weight',
-                    'dimensions', 'quantity', 'pallets', 'container_type',
-                    'shipment_date', 'incoterms', 'ai_summary', 'customer_phone',
-                    'company_name'
+                    'rfq_reference', 'po_number', 'so_number', 'project_name', 'closing_date',
+                    'delivery_location', 'lead_time', 'payment_terms', 'manufacturer',
+                    'part_number', 'line_items', 'mandatory_requirements', 'quoted_amount',
+                    'order_update_status', 'ai_summary', 'customer_phone', 'company_name',
+                    'incoterms', 'quantity', 'shipment_type',
                 ];
                 $updates = [];
                 foreach ($fieldsToBackfill as $field) {
@@ -373,7 +392,6 @@ class LeadService
                     }
                 }
 
-                // If duplicate was marked replied, reflect on primary lead
                 if ($lead->reply_status === 'replied' && $primaryLead->reply_status !== 'replied') {
                     $updates['reply_status'] = 'replied';
                     $updates['replied_at'] = $lead->replied_at;
@@ -381,14 +399,10 @@ class LeadService
                     $updates['reply_message_id'] = $lead->reply_message_id;
                 }
 
-                // Check if duplicate lead has a more advanced subject stage (final_lead or quotation_sent)
-                $primaryStage = Lead::detectSubjectStage($primaryLead->email_subject);
-                $dupStage = Lead::detectSubjectStage($lead->email_subject);
-                if ($dupStage === 'final_lead' && $primaryStage !== 'final_lead') {
-                    $updates['lead_status'] = 'final_lead';
-                    $updates['email_subject'] = $lead->email_subject;
-                } elseif ($dupStage === 'quotation_sent' && in_array($primaryLead->lead_status, ['new', 'not_replied', 'replied'])) {
-                    $updates['lead_status'] = 'quotation_sent';
+                $primaryRank = self::STAGE_ORDER[$primaryLead->lead_status] ?? 0;
+                $dupRank = self::STAGE_ORDER[$lead->lead_status] ?? 0;
+                if ($dupRank > $primaryRank) {
+                    $updates['lead_status'] = $lead->lead_status;
                     $updates['email_subject'] = $lead->email_subject;
                 }
 
@@ -396,10 +410,8 @@ class LeadService
                     $primaryLead->update($updates);
                 }
 
-                // Delete the duplicate lead
                 $lead->delete();
                 $deletedCount++;
-                Log::info("Deduplicated Lead ID #{$lead->id} (Subject: '{$lead->email_subject}') into Primary Lead ID #{$primaryLead->id}");
             } else {
                 $seen[$normalized] = $lead;
             }
@@ -409,47 +421,27 @@ class LeadService
     }
 
     /**
-     * Scan and remove non-inquiry leads (internal emails, billing, payments, memberships, newsletters)
-     * that were mistakenly created as leads.
-     *
-     * @return int Number of non-inquiry leads removed
+     * Scan and remove false-positive non-business leads.
      */
     public function pruneNonLeads(): int
     {
-        $leads = Lead::with(['email.account', 'leadNotes'])->get();
+        $leads = Lead::with(['email.account', 'account', 'leadNotes'])->get();
         $deletedCount = 0;
 
         foreach ($leads as $lead) {
-            $isNonLead = false;
-
-            // 1. Check against negative non-lead filters
-            if ($this->isNonLeadEmail($lead->email, $lead->email_subject ?? '', $lead->original_content ?? '', $lead->customer_email)) {
-                $isNonLead = true;
-            }
-
-            // 2. Also check if the lead subject / summary clearly reveals it is not an inquiry
-            if (!$isNonLead) {
-                $subject = strtolower(trim($lead->email_subject ?? ''));
-                if (preg_match('/\b(payment|statement|invoice|receipt|membership|e-stamp|agreement|due\s+reminder|monthly\s+report|weekly\s+report|market\s+report|market\s+update)\b/i', $subject)) {
-                    $isNonLead = true;
-                }
-            }
-
-            if ($isNonLead) {
-                // Delete associated lead notes
+            $bodyPlain = strip_tags((string) ($lead->original_content ?? ''));
+            $mailboxEmail = $lead->account?->email ?? $lead->email?->account?->email;
+            if ($this->isNonLeadEmail($lead->email, $lead->email_subject ?? '', $bodyPlain, $lead->customer_email, $mailboxEmail)) {
                 $lead->leadNotes()->delete();
+                $lead->vendorQuotes()->delete();
                 $lead->delete();
                 $deletedCount++;
-                Log::info("Pruned non-inquiry lead ID #{$lead->id} (Subject: '{$lead->email_subject}', Sender: '{$lead->customer_email}')");
             }
         }
 
         return $deletedCount;
     }
 
-    /**
-     * Prune all existing leads created from an excluded domain.
-     */
     public function pruneLeadsForDomain(string $domain): int
     {
         $domain = strtolower(trim($domain));
@@ -466,17 +458,14 @@ class LeadService
         $count = 0;
         foreach ($leads as $lead) {
             $lead->leadNotes()->delete();
+            $lead->vendorQuotes()->delete();
             $lead->delete();
             $count++;
-            Log::info("Pruned lead ID #{$lead->id} because domain '{$domain}' is in Excluded Domains list.");
         }
 
         return $count;
     }
 
-    /**
-     * Prune all existing leads whose email subjects match an excluded keyword or phrase.
-     */
     public function pruneLeadsForKeyword(string $keyword): int
     {
         $keyword = strtolower(trim($keyword));
@@ -489,66 +478,54 @@ class LeadService
         $count = 0;
         foreach ($leads as $lead) {
             $lead->leadNotes()->delete();
+            $lead->vendorQuotes()->delete();
             $lead->delete();
             $count++;
-            Log::info("Pruned lead ID #{$lead->id} because subject matched excluded keyword '{$keyword}'.");
         }
 
         return $count;
     }
 
     /**
-     * Synchronize and backfill lead stages across all leads in the database.
-     * Moves any lead with QGLT into 'quotation_sent' and QGLT + GLT into 'final_lead'.
-     *
-     * @return int Number of leads whose status was updated
+     * Synchronize and normalize stages across all leads in the database into the 5 BI Manager steps.
      */
     public function syncAllLeadStages(): int
     {
-        $leads = Lead::all();
+        $leads = Lead::with('email')->get();
         $updatedCount = 0;
 
         foreach ($leads as $lead) {
-            $stage = Lead::detectSubjectStage($lead->email_subject);
+            $bodyPlain = strip_tags((string) ($lead->original_content ?? ''));
+            $stage = Lead::detectBusinessStage($lead->email_subject, $bodyPlain, $lead->email?->direction ?? 'incoming');
 
-            // Also check associated thread emails if subject on lead didn't have the code directly
-            if ($stage === 'new' && $lead->email && $lead->email->thread_id) {
+            if ($lead->email && $lead->email->thread_id) {
                 $threadEmails = Email::where('email_account_id', $lead->email_account_id)
                     ->where('thread_id', $lead->email->thread_id)
                     ->get();
                 foreach ($threadEmails as $te) {
-                    $teStage = Lead::detectSubjectStage($te->subject);
-                    if ($teStage === 'final_lead') {
-                        $stage = 'final_lead';
-                        break;
-                    } elseif ($teStage === 'quotation_sent' && $stage !== 'final_lead') {
-                        $stage = 'quotation_sent';
+                    $teStage = Lead::detectBusinessStage($te->subject, $te->body_text ?: strip_tags($te->body_html ?? ''), $te->direction ?? 'incoming');
+                    if ((self::STAGE_ORDER[$teStage] ?? 0) > (self::STAGE_ORDER[$stage] ?? 0)) {
+                        $stage = $teStage;
                     }
                 }
             }
 
-            if ($stage === 'final_lead') {
-                if ($lead->lead_status !== 'final_lead') {
-                    $lead->update(['lead_status' => 'final_lead', 'reply_status' => 'replied']);
-                    $updatedCount++;
-                    Log::info("Synced Lead ID #{$lead->id} stage to 'final_lead' (Subject: '{$lead->email_subject}')");
+            $normalizedCurrent = Lead::normalizeStageKey($lead->lead_status);
+            $currentRank = self::STAGE_ORDER[$normalizedCurrent] ?? 0;
+            $detectedRank = self::STAGE_ORDER[$stage] ?? 0;
+
+            $targetStage = ($detectedRank >= $currentRank) ? $stage : $normalizedCurrent;
+
+            if ($lead->lead_status !== $targetStage) {
+                $updates = ['lead_status' => $targetStage];
+                if (in_array($targetStage, [Lead::STAGE_QUOTATION_SHARING, Lead::STAGE_QUOTATION_APPROVAL, Lead::STAGE_ORDER_CONFIRMATION, Lead::STAGE_ORDER_UPDATES], true)) {
+                    $updates['reply_status'] = 'replied';
                 }
-            } elseif ($stage === 'quotation_sent') {
-                if ($lead->lead_status !== 'quotation_sent') {
-                    $lead->update(['lead_status' => 'quotation_sent', 'reply_status' => 'replied']);
-                    $updatedCount++;
-                    Log::info("Synced Lead ID #{$lead->id} stage to 'quotation_sent' (Subject: '{$lead->email_subject}')");
-                }
-            } elseif (in_array($lead->lead_status, ['quotation_sent', 'final_lead'])) {
-                // If subject no longer matches QGLT / GLT, revert to replied or new
-                $target = ($lead->reply_status === 'replied') ? 'replied' : 'new';
-                $lead->update(['lead_status' => $target]);
+                $lead->update($updates);
                 $updatedCount++;
-                Log::info("Reverted Lead ID #{$lead->id} stage to '{$target}'");
             }
         }
 
         return $updatedCount;
     }
 }
-

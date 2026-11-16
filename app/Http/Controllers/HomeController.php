@@ -4,14 +4,14 @@ namespace App\Http\Controllers;
 
 use App\Models\ShipmentLead\EmailAccount;
 use App\Models\ShipmentLead\Lead;
+use App\Models\ShipmentLead\VendorQuote;
 use Carbon\Carbon;
-use Illuminate\Http\Request;
 
 class HomeController extends Controller
 {
     /**
-     * Display public inquiry numbers and analytics without requiring login.
-     * Confidential email bodies and customer contact details remain protected behind authentication.
+     * Display public BI Manager RFQ & Order Interaction overview without requiring login.
+     * Confidential email bodies and contact details remain protected behind authentication.
      */
     public function index()
     {
@@ -22,13 +22,15 @@ class HomeController extends Controller
         $newToday = Lead::whereDate('received_date', $today)->count();
         $thisWeek = Lead::where('received_date', '>=', $startOfWeek)->count();
         $notRepliedCount = Lead::where('reply_status', 'not_replied')->count();
-        $repliedCount = Lead::where('reply_status', 'replied')->whereNotIn('lead_status', ['quotation_sent', 'final_lead'])->count();
-        $newLeadsCount = Lead::where('lead_status', 'new')->count();
-        $quotationsSent = Lead::where('lead_status', 'quotation_sent')->count();
-        $finalLeadsCount = Lead::where('lead_status', 'final_lead')->count();
-        $bookedCount = Lead::where('lead_status', 'booked')->count();
-        $wonCount = Lead::where('lead_status', 'won')->count();
-        $lostCount = Lead::where('lead_status', 'lost')->count();
+        $repliedCount = Lead::where('reply_status', 'replied')->count();
+
+        // 5 BI Manager Workflow Stages
+        $rfqCount = Lead::where('lead_status', Lead::STAGE_RFQ)->count();
+        $quotationSharingCount = Lead::where('lead_status', Lead::STAGE_QUOTATION_SHARING)->count();
+        $quotationApprovalCount = Lead::where('lead_status', Lead::STAGE_QUOTATION_APPROVAL)->count();
+        $orderConfirmationCount = Lead::where('lead_status', Lead::STAGE_ORDER_CONFIRMATION)->count();
+        $orderUpdatesCount = Lead::where('lead_status', Lead::STAGE_ORDER_UPDATES)->count();
+        $vendorQuotesCount = VendorQuote::count();
 
         // 14-day intake and reply trend
         $dates = [];
@@ -43,22 +45,11 @@ class HomeController extends Controller
                 ->count();
         }
 
-        // Status breakdown counts
-        $statuses = ['new', 'quotation_sent', 'final_lead', 'not_replied', 'replied', 'follow_up', 'negotiation', 'booked', 'won', 'lost', 'spam', 'closed'];
-        $statusCounts = [];
-        foreach ($statuses as $status) {
-            $statusCounts[ucwords(str_replace('_', ' ', $status))] = Lead::where('lead_status', $status)->count();
+        // Category breakdown counts
+        $categoryCounts = [];
+        foreach (Lead::CATEGORIES as $key => $label) {
+            $categoryCounts[$label] = Lead::where('shipment_type', $key)->count();
         }
-
-        // Freight mode counts
-        $shipmentTypeCounts = [
-            'Sea FCL' => Lead::where('shipment_type', 'sea_fcl')->count(),
-            'Sea LCL' => Lead::where('shipment_type', 'sea_lcl')->count(),
-            'Air Freight' => Lead::where('shipment_type', 'air_freight')->count(),
-            'Road Freight' => Lead::where('shipment_type', 'road_freight')->count(),
-            'Reefer' => Lead::where('shipment_type', 'reefer')->count(),
-            'Other/Unknown' => Lead::where('shipment_type', 'unknown')->count(),
-        ];
 
         $lastSyncTime = EmailAccount::max('last_sync_at');
 
@@ -68,17 +59,16 @@ class HomeController extends Controller
             'thisWeek',
             'notRepliedCount',
             'repliedCount',
-            'newLeadsCount',
-            'quotationsSent',
-            'finalLeadsCount',
-            'bookedCount',
-            'wonCount',
-            'lostCount',
+            'rfqCount',
+            'quotationSharingCount',
+            'quotationApprovalCount',
+            'orderConfirmationCount',
+            'orderUpdatesCount',
+            'vendorQuotesCount',
             'dates',
             'leadsByDayCounts',
             'repliedByDayCounts',
-            'statusCounts',
-            'shipmentTypeCounts',
+            'categoryCounts',
             'lastSyncTime'
         ));
     }

@@ -11,18 +11,20 @@ use Illuminate\Support\Facades\DB;
 class CustomerReportController extends Controller
 {
     /**
-     * Display a customer-wise lead summary report grouped by unique email address.
+     * Display a Buyer/Vendor interaction summary report grouped by unique email address.
      */
     public function index(Request $request)
     {
-        // 1. Calculate overall top-level metrics across all customers
         $metrics = DB::table('shipment_leads')
             ->selectRaw("
                 COUNT(DISTINCT LOWER(TRIM(customer_email))) as total_customers,
                 COUNT(*) as total_leads,
                 SUM(CASE WHEN reply_status = 'replied' THEN 1 ELSE 0 END) as total_replied,
-                SUM(CASE WHEN lead_status = 'quotation_sent' THEN 1 ELSE 0 END) as total_quotations,
-                SUM(CASE WHEN lead_status = 'final_lead' THEN 1 ELSE 0 END) as total_final
+                SUM(CASE WHEN lead_status = 'rfq' THEN 1 ELSE 0 END) as total_rfqs,
+                SUM(CASE WHEN lead_status = 'quotation_sharing' THEN 1 ELSE 0 END) as total_quotations,
+                SUM(CASE WHEN lead_status = 'quotation_approval' THEN 1 ELSE 0 END) as total_approvals,
+                SUM(CASE WHEN lead_status = 'order_confirmation' THEN 1 ELSE 0 END) as total_confirmations,
+                SUM(CASE WHEN lead_status = 'order_updates' THEN 1 ELSE 0 END) as total_updates
             ")
             ->whereNotNull('customer_email')
             ->where('customer_email', '!=', '')
@@ -31,10 +33,12 @@ class CustomerReportController extends Controller
         $totalUniqueCustomers = (int) ($metrics->total_customers ?? 0);
         $totalLeads = (int) ($metrics->total_leads ?? 0);
         $totalReplied = (int) ($metrics->total_replied ?? 0);
+        $totalRfqs = (int) ($metrics->total_rfqs ?? 0);
         $totalQuotations = (int) ($metrics->total_quotations ?? 0);
-        $totalFinal = (int) ($metrics->total_final ?? 0);
+        $totalApprovals = (int) ($metrics->total_approvals ?? 0);
+        $totalConfirmations = (int) ($metrics->total_confirmations ?? 0);
+        $totalUpdates = (int) ($metrics->total_updates ?? 0);
 
-        // 2. Build grouped customer query
         $query = DB::table('shipment_leads')
             ->selectRaw("
                 LOWER(TRIM(customer_email)) as email,
@@ -47,15 +51,17 @@ class CustomerReportController extends Controller
                 MAX(customer_phone) as customer_phone,
                 COUNT(*) as total_leads,
                 SUM(CASE WHEN reply_status = 'replied' THEN 1 ELSE 0 END) as replied_leads,
-                SUM(CASE WHEN lead_status = 'quotation_sent' THEN 1 ELSE 0 END) as quotation_leads,
-                SUM(CASE WHEN lead_status = 'final_lead' THEN 1 ELSE 0 END) as final_leads,
+                SUM(CASE WHEN lead_status = 'rfq' THEN 1 ELSE 0 END) as rfq_leads,
+                SUM(CASE WHEN lead_status = 'quotation_sharing' THEN 1 ELSE 0 END) as quotation_leads,
+                SUM(CASE WHEN lead_status = 'quotation_approval' THEN 1 ELSE 0 END) as approval_leads,
+                SUM(CASE WHEN lead_status = 'order_confirmation' THEN 1 ELSE 0 END) as final_leads,
+                SUM(CASE WHEN lead_status = 'order_updates' THEN 1 ELSE 0 END) as update_leads,
                 MAX(received_date) as last_inquiry_date,
                 MIN(received_date) as first_inquiry_date
             ")
             ->whereNotNull('customer_email')
             ->where('customer_email', '!=', '');
 
-        // Search by keyword in email, customer name, or company
         if ($request->filled('search')) {
             $search = strtolower(trim($request->search));
             $query->where(function ($q) use ($search) {
@@ -67,25 +73,29 @@ class CustomerReportController extends Controller
 
         $query->groupBy(DB::raw('LOWER(TRIM(customer_email))'));
 
-        // Stage/Status filter
         if ($request->filled('filter')) {
             switch ($request->filter) {
                 case 'has_quotations':
-                    $query->havingRaw('SUM(CASE WHEN lead_status = \'quotation_sent\' THEN 1 ELSE 0 END) > 0');
+                    $query->havingRaw("SUM(CASE WHEN lead_status = 'quotation_sharing' THEN 1 ELSE 0 END) > 0");
+                    break;
+                case 'has_approvals':
+                    $query->havingRaw("SUM(CASE WHEN lead_status = 'quotation_approval' THEN 1 ELSE 0 END) > 0");
                     break;
                 case 'has_final':
-                    $query->havingRaw('SUM(CASE WHEN lead_status = \'final_lead\' THEN 1 ELSE 0 END) > 0');
+                    $query->havingRaw("SUM(CASE WHEN lead_status = 'order_confirmation' THEN 1 ELSE 0 END) > 0");
+                    break;
+                case 'has_updates':
+                    $query->havingRaw("SUM(CASE WHEN lead_status = 'order_updates' THEN 1 ELSE 0 END) > 0");
                     break;
                 case 'has_replied':
-                    $query->havingRaw('SUM(CASE WHEN reply_status = \'replied\' THEN 1 ELSE 0 END) > 0');
+                    $query->havingRaw("SUM(CASE WHEN reply_status = 'replied' THEN 1 ELSE 0 END) > 0");
                     break;
                 case 'unreplied_only':
-                    $query->havingRaw('(COUNT(*) - SUM(CASE WHEN reply_status = \'replied\' THEN 1 ELSE 0 END)) > 0');
+                    $query->havingRaw("(COUNT(*) - SUM(CASE WHEN reply_status = 'replied' THEN 1 ELSE 0 END)) > 0");
                     break;
             }
         }
 
-        // Sorting
         $sort = $request->input('sort', 'most_leads');
         switch ($sort) {
             case 'most_quotations':
@@ -111,7 +121,6 @@ class CustomerReportController extends Controller
                 break;
         }
 
-        // Fetch and paginate reliably
         $allResults = $query->get();
         $totalFiltered = $allResults->count();
         $page = (int) $request->input('page', 1);
@@ -131,24 +140,23 @@ class CustomerReportController extends Controller
             'totalUniqueCustomers',
             'totalLeads',
             'totalReplied',
+            'totalRfqs',
             'totalQuotations',
-            'totalFinal'
+            'totalApprovals',
+            'totalConfirmations',
+            'totalUpdates'
         ));
     }
 
     /**
-     * Display detailed inquiries for a single customer, separated into 4 tabs:
-     * 1. Leads (All leads)
-     * 2. Replied Leads
-     * 3. Quotation Leads
-     * 4. Final Leads
+     * Display detailed interactions for a single buyer/vendor across BI Manager stages.
      */
     public function show(Request $request)
     {
         $email = strtolower(trim($request->input('email', '')));
 
         if (empty($email)) {
-            return redirect()->route('shipment-leads.customer-reports.index')->with('error', 'Please specify a customer email address.');
+            return redirect()->route('shipment-leads.customer-reports.index')->with('error', 'Please specify a contact email address.');
         }
 
         $allLeads = Lead::with(['account', 'assignedUser', 'email.attachments'])
@@ -157,10 +165,9 @@ class CustomerReportController extends Controller
             ->get();
 
         if ($allLeads->isEmpty()) {
-            return redirect()->route('shipment-leads.customer-reports.index')->with('error', "No inquiry leads found for customer: {$email}");
+            return redirect()->route('shipment-leads.customer-reports.index')->with('error', "No RFQs or order interactions found for: {$email}");
         }
 
-        // Customer Details
         $customerName = $allLeads->first(function ($l) {
             return !empty($l->customer_name) && strtolower($l->customer_name) !== 'unknown';
         })?->customer_name ?? $allLeads->first()->customer_name ?? 'Unknown';
@@ -168,14 +175,13 @@ class CustomerReportController extends Controller
         $companyName = $allLeads->first(fn($l) => !empty($l->company_name))?->company_name ?? null;
         $customerPhone = $allLeads->first(fn($l) => !empty($l->customer_phone))?->customer_phone ?? null;
 
-        // Categorize into the 4 requested tabs
         $leads = $allLeads;
-        $repliedLeads = $allLeads->filter(fn($l) => $l->reply_status === 'replied');
-        $quotationLeads = $allLeads->filter(fn($l) => $l->lead_status === 'quotation_sent');
-        $finalLeads = $allLeads->filter(fn($l) => $l->lead_status === 'final_lead');
+        $rfqLeads = $allLeads->filter(fn($l) => $l->lead_status === Lead::STAGE_RFQ);
+        $quotationLeads = $allLeads->filter(fn($l) => in_array($l->lead_status, [Lead::STAGE_QUOTATION_SHARING, Lead::STAGE_QUOTATION_APPROVAL], true));
+        $finalLeads = $allLeads->filter(fn($l) => in_array($l->lead_status, [Lead::STAGE_ORDER_CONFIRMATION, Lead::STAGE_ORDER_UPDATES], true));
 
         $activeTab = $request->input('tab', 'leads');
-        if (!in_array($activeTab, ['leads', 'replied', 'quotations', 'final'])) {
+        if (!in_array($activeTab, ['leads', 'rfq', 'quotations', 'final'])) {
             $activeTab = 'leads';
         }
 
@@ -185,7 +191,7 @@ class CustomerReportController extends Controller
             'companyName',
             'customerPhone',
             'leads',
-            'repliedLeads',
+            'rfqLeads',
             'quotationLeads',
             'finalLeads',
             'activeTab'
