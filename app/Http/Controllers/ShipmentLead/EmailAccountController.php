@@ -35,8 +35,12 @@ class EmailAccountController extends Controller
             'imap_host' => 'required|string|max:255',
             'imap_port' => 'required|integer',
             'imap_encryption' => 'nullable|string|in:ssl,tls,none',
+            'auth_type' => 'nullable|string|in:password,microsoft_oauth',
             'imap_username' => 'required|string|max:255',
-            'imap_password' => 'required|string',
+            'imap_password' => 'required_unless:auth_type,microsoft_oauth|nullable|string',
+            'oauth_tenant_id' => 'required_if:auth_type,microsoft_oauth|nullable|string|max:255',
+            'oauth_client_id' => 'required_if:auth_type,microsoft_oauth|nullable|string|max:255',
+            'oauth_client_secret' => 'required_if:auth_type,microsoft_oauth|nullable|string',
             'smtp_host' => 'nullable|string|max:255',
             'smtp_port' => 'nullable|integer',
             'smtp_encryption' => 'nullable|string|in:ssl,tls,none',
@@ -44,6 +48,11 @@ class EmailAccountController extends Controller
             'sent_folder' => 'required|string|max:255',
             'status' => 'required|in:active,inactive',
         ]);
+
+        $validated['auth_type'] = $validated['auth_type'] ?? 'password';
+        if (empty($validated['imap_password'])) {
+            $validated['imap_password'] = '';
+        }
 
         $account = EmailAccount::create($validated);
 
@@ -67,8 +76,12 @@ class EmailAccountController extends Controller
             'imap_host' => 'required|string|max:255',
             'imap_port' => 'required|integer',
             'imap_encryption' => 'nullable|string|in:ssl,tls,none',
+            'auth_type' => 'nullable|string|in:password,microsoft_oauth',
             'imap_username' => 'required|string|max:255',
             'imap_password' => 'nullable|string',
+            'oauth_tenant_id' => 'required_if:auth_type,microsoft_oauth|nullable|string|max:255',
+            'oauth_client_id' => 'required_if:auth_type,microsoft_oauth|nullable|string|max:255',
+            'oauth_client_secret' => 'nullable|string',
             'smtp_host' => 'nullable|string|max:255',
             'smtp_port' => 'nullable|integer',
             'smtp_encryption' => 'nullable|string|in:ssl,tls,none',
@@ -77,8 +90,13 @@ class EmailAccountController extends Controller
             'status' => 'required|in:active,inactive',
         ]);
 
+        $validated['auth_type'] = $validated['auth_type'] ?? 'password';
+
         if (empty($validated['imap_password'])) {
             unset($validated['imap_password']);
+        }
+        if (empty($validated['oauth_client_secret'])) {
+            unset($validated['oauth_client_secret']);
         }
 
         $account->update($validated);
@@ -100,17 +118,24 @@ class EmailAccountController extends Controller
     {
         $account = new EmailAccount($request->only([
             'name', 'email', 'imap_host', 'imap_port', 'imap_encryption',
-            'imap_username', 'inbox_folder', 'sent_folder'
+            'auth_type', 'imap_username', 'oauth_tenant_id', 'oauth_client_id',
+            'inbox_folder', 'sent_folder'
         ]));
+
+        $existing = $request->filled('id') ? EmailAccount::find($request->id) : null;
 
         $password = $request->input('imap_password');
         if (!empty($password)) {
             $account->imap_password = $password;
-        } elseif ($request->filled('id')) {
-            $existing = EmailAccount::find($request->id);
-            if ($existing) {
-                $account->imap_password = $existing->decrypted_password;
-            }
+        } elseif ($existing) {
+            $account->imap_password = $existing->decrypted_password;
+        }
+
+        $clientSecret = $request->input('oauth_client_secret');
+        if (!empty($clientSecret)) {
+            $account->oauth_client_secret = $clientSecret;
+        } elseif ($existing) {
+            $account->oauth_client_secret = $existing->decrypted_client_secret;
         }
 
         $result = $this->connectionService->testConnection($account);

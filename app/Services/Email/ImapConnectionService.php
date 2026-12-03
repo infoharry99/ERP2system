@@ -9,8 +9,36 @@ use Illuminate\Support\Facades\Log;
 
 class ImapConnectionService
 {
+    protected MicrosoftOAuthService $microsoftOAuthService;
+
+    public function __construct(?MicrosoftOAuthService $microsoftOAuthService = null)
+    {
+        $this->microsoftOAuthService = $microsoftOAuthService ?? new MicrosoftOAuthService();
+    }
+
     public function getClient(EmailAccount $account): Client
     {
+        $isOAuth = $account->isMicrosoftOAuth();
+        $secretOrToken = $isOAuth
+            ? $this->microsoftOAuthService->getAccessToken($account)
+            : $account->decrypted_password;
+
+        $accountConfig = [
+            'host'           => $account->imap_host,
+            'port'           => $account->imap_port,
+            'encryption'     => $account->imap_encryption === 'none' ? false : ($account->imap_encryption ?: 'ssl'),
+            'validate_cert'  => false,
+            'username'       => $account->imap_username,
+            'password'       => $secretOrToken,
+            'authentication' => $isOAuth ? 'oauth' : null,
+            'protocol'       => 'imap',
+            'options'        => [
+                'fetch' => \Webklex\PHPIMAP\IMAP::FT_PEEK,
+                'sequence' => \Webklex\PHPIMAP\IMAP::ST_UID,
+                'fetch_body' => false,
+            ],
+        ];
+
         $cm = new ClientManager([
             'options' => [
                 'debug' => false,
@@ -23,20 +51,7 @@ class ImapConnectionService
                 'rfc822' => true,
             ],
             'accounts' => [
-                'default' => [
-                    'host'          => $account->imap_host,
-                    'port'          => $account->imap_port,
-                    'encryption'    => $account->imap_encryption === 'none' ? false : ($account->imap_encryption ?: 'ssl'),
-                    'validate_cert' => false,
-                    'username'      => $account->imap_username,
-                    'password'      => $account->decrypted_password,
-                    'protocol'      => 'imap',
-                    'options'       => [
-                        'fetch' => \Webklex\PHPIMAP\IMAP::FT_PEEK,
-                        'sequence' => \Webklex\PHPIMAP\IMAP::ST_UID,
-                        'fetch_body' => false,
-                    ],
-                ]
+                'default' => $accountConfig,
             ]
         ]);
 

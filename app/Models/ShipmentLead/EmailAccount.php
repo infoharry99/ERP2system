@@ -18,8 +18,12 @@ class EmailAccount extends Model
         'imap_host',
         'imap_port',
         'imap_encryption',
+        'auth_type',
         'imap_username',
         'imap_password',
+        'oauth_tenant_id',
+        'oauth_client_id',
+        'oauth_client_secret',
         'smtp_host',
         'smtp_port',
         'smtp_encryption',
@@ -38,12 +42,15 @@ class EmailAccount extends Model
 
     protected $hidden = [
         'imap_password',
+        'oauth_client_secret',
     ];
 
     public function setImapPasswordAttribute($value)
     {
         if (!empty($value)) {
             $this->attributes['imap_password'] = Crypt::encryptString($value);
+        } elseif (!isset($this->attributes['imap_password'])) {
+            $this->attributes['imap_password'] = '';
         }
     }
 
@@ -57,6 +64,30 @@ class EmailAccount extends Model
         } catch (\Exception $e) {
             return $this->imap_password;
         }
+    }
+
+    public function setOauthClientSecretAttribute($value)
+    {
+        if (!empty($value)) {
+            $this->attributes['oauth_client_secret'] = Crypt::encryptString($value);
+        }
+    }
+
+    public function getDecryptedClientSecretAttribute(): string
+    {
+        if (empty($this->oauth_client_secret)) {
+            return '';
+        }
+        try {
+            return Crypt::decryptString($this->oauth_client_secret);
+        } catch (\Exception $e) {
+            return $this->oauth_client_secret;
+        }
+    }
+
+    public function isMicrosoftOAuth(): bool
+    {
+        return ($this->auth_type ?? 'password') === 'microsoft_oauth';
     }
 
     public function emails()
