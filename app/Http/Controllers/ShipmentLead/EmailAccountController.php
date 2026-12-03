@@ -91,6 +91,7 @@ class EmailAccountController extends Controller
         ]);
 
         $validated['auth_type'] = $validated['auth_type'] ?? 'password';
+        $validated['last_error'] = null;
 
         if (empty($validated['imap_password'])) {
             unset($validated['imap_password']);
