@@ -14,7 +14,7 @@ class MicrosoftOAuthService
      * Obtain an OAuth 2.0 access token using Client Credentials flow
      * for Exchange Online IMAP (XOAUTH2).
      */
-    public function getAccessToken(EmailAccount $account): string
+    public function getAccessToken(EmailAccount $account, bool $forceRefresh = false): string
     {
         $tenantId = trim((string) $account->oauth_tenant_id);
         $clientId = trim((string) $account->oauth_client_id);
@@ -28,9 +28,11 @@ class MicrosoftOAuthService
 
         $cacheKey = 'm365_imap_token_' . sha1($tenantId . '|' . $clientId . '|' . $clientSecret);
 
-        $cached = Cache::get($cacheKey);
-        if (is_string($cached) && $cached !== '') {
-            return $cached;
+        if (!$forceRefresh) {
+            $cached = Cache::get($cacheKey);
+            if (is_string($cached) && $cached !== '') {
+                return $cached;
+            }
         }
 
         $tokenUrl = "https://login.microsoftonline.com/{$tenantId}/oauth2/v2.0/token";

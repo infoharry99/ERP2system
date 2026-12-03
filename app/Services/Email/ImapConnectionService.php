@@ -16,11 +16,11 @@ class ImapConnectionService
         $this->microsoftOAuthService = $microsoftOAuthService ?? new MicrosoftOAuthService();
     }
 
-    public function getClient(EmailAccount $account): Client
+    public function getClient(EmailAccount $account, bool $forceTokenRefresh = false): Client
     {
         $isOAuth = $account->isMicrosoftOAuth();
         $secretOrToken = $isOAuth
-            ? $this->microsoftOAuthService->getAccessToken($account)
+            ? $this->microsoftOAuthService->getAccessToken($account, $forceTokenRefresh)
             : $account->decrypted_password;
 
         $accountConfig = [
@@ -62,7 +62,7 @@ class ImapConnectionService
     {
         try {
             if (class_exists(ClientManager::class)) {
-                $client = $this->getClient($account);
+                $client = $this->getClient($account, true);
                 $client->connect();
 
                 $foldersList = [];
