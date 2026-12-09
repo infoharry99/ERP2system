@@ -86,17 +86,25 @@ class SentSyncService
                     $messageId = $msg->getMessageId();
                     $uid = $msg->getUid();
 
-                    $exists = Email::where('email_account_id', $account->id)
-                        ->where('direction', 'outgoing')
-                        ->where(function ($query) use ($messageId, $uid) {
-                            if ($messageId) {
-                                $query->where('message_id', $messageId);
-                            }
-                            if ($uid) {
-                                $query->orWhere('imap_uid', $uid);
-                            }
-                        })
-                        ->first();
+                    $existingByMsgId = $messageId
+                        ? Email::where('email_account_id', $account->id)
+                            ->where('message_id', $messageId)
+                            ->first()
+                        : null;
+
+                    if ($existingByMsgId) {
+                        if ($existingByMsgId->direction === 'outgoing' && $this->replyDetectionService->processOutgoingReply($existingByMsgId)) {
+                            $stats['replies_detected']++;
+                        }
+                        continue;
+                    }
+
+                    $exists = $uid
+                        ? Email::where('email_account_id', $account->id)
+                            ->where('direction', 'outgoing')
+                            ->where('imap_uid', $uid)
+                            ->first()
+                        : null;
 
                     if ($exists) {
                         if ($this->replyDetectionService->processOutgoingReply($exists)) {
@@ -120,6 +128,9 @@ class SentSyncService
 
                     $sentDate = $msg->getDate() ? Carbon::parse($msg->getDate()->toString())->setTimezone(config('app.timezone', 'Europe/London')) : now();
 
+                    $rawInReplyTo = $msg->getInReplyTo();
+                    $inReplyTo = is_array($rawInReplyTo) ? implode(' ', $rawInReplyTo) : $rawInReplyTo;
+
                     $outgoingRecord = Email::create([
                         'email_account_id' => $account->id,
                         'message_id' => $messageId,
@@ -134,7 +145,7 @@ class SentSyncService
                         'subject' => $msg->getSubject() ?: '(No Subject)',
                         'body_html' => $msg->getHTMLBody(),
                         'body_text' => $msg->getTextBody(),
-                        'in_reply_to' => $msg->getInReplyTo(),
+                        'in_reply_to' => $inReplyTo,
                         'references' => is_array($msg->getReferences()) ? implode(' ', $msg->getReferences()) : $msg->getReferences(),
                         'sent_at' => $sentDate,
                         'has_attachments' => $msg->hasAttachments(),
