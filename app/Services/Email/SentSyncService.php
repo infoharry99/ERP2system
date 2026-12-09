@@ -83,7 +83,11 @@ class SentSyncService
 
             foreach ($messages as $msg) {
                 try {
-                    $messageId = $msg->getMessageId();
+                    $rawMsgId = $msg->getMessageId();
+                    $messageId = $rawMsgId !== null ? trim((string) $rawMsgId) : null;
+                    if ($messageId === '') {
+                        $messageId = null;
+                    }
                     $uid = $msg->getUid();
 
                     $existingByMsgId = $messageId
