@@ -10,6 +10,7 @@ use App\Http\Controllers\ShipmentLead\ExcludedDomainController;
 use App\Http\Controllers\ShipmentLead\ExcludedKeywordController;
 use App\Http\Controllers\ShipmentLead\LeadController;
 use App\Http\Controllers\ShipmentLead\UserManagementController;
+use App\Http\Controllers\ShipmentLead\WorkflowTabController;
 use Illuminate\Support\Facades\Route;
 
 // Public Home Page: shows live BI Manager RFQ & order interaction overview without requiring login
@@ -57,6 +58,12 @@ Route::middleware('auth')->group(function (): void {
         Route::patch('/excluded-keywords/{id}/toggle', [ExcludedKeywordController::class, 'toggle'])->name('excluded-keywords.toggle')->whereNumber('id');
         Route::delete('/excluded-keywords/{id}', [ExcludedKeywordController::class, 'destroy'])->name('excluded-keywords.destroy')->whereNumber('id');
         Route::post('/excluded-keywords/prune', [ExcludedKeywordController::class, 'pruneLeads'])->name('excluded-keywords.prune');
+
+        // Workflow Tabs & Subject Line Filter Keywords
+        Route::post('/workflow-tabs/{tabId}/keywords', [WorkflowTabController::class, 'storeKeyword'])->name('workflow-tabs.keywords.store')->whereNumber('tabId');
+        Route::patch('/workflow-tabs/keywords/{id}/toggle', [WorkflowTabController::class, 'toggleKeyword'])->name('workflow-tabs.keywords.toggle')->whereNumber('id');
+        Route::delete('/workflow-tabs/keywords/{id}', [WorkflowTabController::class, 'destroyKeyword'])->name('workflow-tabs.keywords.destroy')->whereNumber('id');
+        Route::post('/workflow-tabs/{tabId}/rescan', [WorkflowTabController::class, 'rescan'])->name('workflow-tabs.rescan')->whereNumber('tabId');
 
         // RFQs, Quotations & Orders Management
         Route::get('/leads', [LeadController::class, 'index'])->name('leads.index');

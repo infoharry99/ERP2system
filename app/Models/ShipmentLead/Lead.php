@@ -312,4 +312,40 @@ class Lead extends Model
     {
         return $this->stage_meta['short'];
     }
+
+    /**
+     * Filter leads whose email_subject matches any of the given workflow tab keywords/phrases.
+     */
+    public function scopeMatchingTabKeywords($query, array $keywords)
+    {
+        $cleanKeywords = array_values(array_filter(array_map(fn ($k) => trim((string) $k), $keywords)));
+
+        if (empty($cleanKeywords)) {
+            return $query->whereRaw('1 = 0');
+        }
+
+        return $query->where(function ($outer) use ($cleanKeywords) {
+            foreach ($cleanKeywords as $kw) {
+                $lower = mb_strtolower($kw);
+                $escaped = str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $lower);
+
+                if (mb_strlen($kw) <= 3 && ctype_alnum($kw)) {
+                    $outer->orWhereRaw('LOWER(email_subject) = ?', [$lower])
+                        ->orWhereRaw('LOWER(email_subject) LIKE ?', [$escaped . ' %'])
+                        ->orWhereRaw('LOWER(email_subject) LIKE ?', ['% ' . $escaped])
+                        ->orWhereRaw('LOWER(email_subject) LIKE ?', ['% ' . $escaped . ' %'])
+                        ->orWhereRaw('LOWER(email_subject) LIKE ?', [$escaped . ':%'])
+                        ->orWhereRaw('LOWER(email_subject) LIKE ?', ['% ' . $escaped . ':%'])
+                        ->orWhereRaw('LOWER(email_subject) LIKE ?', [$escaped . '#%'])
+                        ->orWhereRaw('LOWER(email_subject) LIKE ?', ['% ' . $escaped . '#%'])
+                        ->orWhereRaw('LOWER(email_subject) LIKE ?', [$escaped . '-%'])
+                        ->orWhereRaw('LOWER(email_subject) LIKE ?', ['% ' . $escaped . '-%'])
+                        ->orWhereRaw('LOWER(email_subject) LIKE ?', [$escaped . '/%'])
+                        ->orWhereRaw('LOWER(email_subject) LIKE ?', ['% ' . $escaped . '/%']);
+                } else {
+                    $outer->orWhereRaw('LOWER(email_subject) LIKE ?', ['%' . $escaped . '%']);
+                }
+            }
+        });
+    }
 }

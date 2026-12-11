@@ -1,13 +1,75 @@
 @extends('shipment_leads.layouts.app')
 
-@section('title', 'RFQs & Business Interactions')
-@section('page_title', 'RFQs & Order Interactions')
+@section('title', isset($activeTab) && $activeTab ? $activeTab->name : 'RFQs & Business Interactions')
+@section('page_title', isset($activeTab) && $activeTab ? $activeTab->name : 'RFQs & Order Interactions')
 
 @section('content')
+@if(isset($activeTab) && $activeTab)
+<!-- Subject Line Keyword Filter Card for Active Tab -->
+<div class="card border-0 shadow-sm mb-3" style="border-radius: 12px; border-left: 4px solid {{ $activeTab->color }} !important;">
+    <div class="card-body p-3">
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+            <div class="d-flex align-items-center gap-2">
+                <i class="fa-solid {{ $activeTab->icon }}" style="color: {{ $activeTab->color }};"></i>
+                <span class="fw-bold text-dark" style="font-size: 0.9rem;">{{ $activeTab->name }} — Subject Filter Words &amp; Phrases</span>
+                <span class="badge bg-light text-secondary border" style="font-size: 0.7rem;">
+                    {{ $activeTab->activeKeywords->count() }} active
+                </span>
+            </div>
+            <form method="POST" action="{{ route('shipment-leads.workflow-tabs.rescan', $activeTab->id) }}" class="m-0">
+                @csrf
+                <button type="submit" class="btn btn-outline-primary btn-sm" style="border-radius: 8px; font-size: 0.75rem;">
+                    <i class="fa-solid fa-arrows-rotate me-1"></i> Re-scan Synced Emails
+                </button>
+            </form>
+        </div>
+
+        <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
+            @forelse($activeTab->keywords as $kw)
+                <div class="d-inline-flex align-items-center gap-1 px-2 py-1 rounded-pill border {{ $kw->is_active ? 'bg-light text-dark' : 'bg-white text-muted opacity-50' }}" style="font-size: 0.78rem;">
+                    <form method="POST" action="{{ route('shipment-leads.workflow-tabs.keywords.toggle', $kw->id) }}" class="m-0 d-inline">
+                        @csrf
+                        @method('PATCH')
+                        <button type="submit" class="btn btn-link p-0 text-decoration-none {{ $kw->is_active ? 'text-success' : 'text-secondary' }}" title="{{ $kw->is_active ? 'Pause filter' : 'Enable filter' }}" style="font-size: 0.75rem;">
+                            <i class="fa-solid {{ $kw->is_active ? 'fa-circle-check' : 'fa-circle-pause' }}"></i>
+                        </button>
+                    </form>
+                    <span class="{{ $kw->is_active ? 'fw-medium' : 'text-decoration-line-through' }}">{{ $kw->keyword }}</span>
+                    <form method="POST" action="{{ route('shipment-leads.workflow-tabs.keywords.destroy', $kw->id) }}" class="m-0 d-inline" onsubmit="return confirm('Remove \'{{ addslashes($kw->keyword) }}\' from {{ addslashes($activeTab->name) }}?');">
+                        @csrf
+                        @method('DELETE')
+                        <button type="submit" class="btn btn-link p-0 text-danger text-decoration-none ms-1" title="Remove" style="font-size: 0.75rem;">
+                            <i class="fa-solid fa-xmark"></i>
+                        </button>
+                    </form>
+                </div>
+            @empty
+                <span class="text-muted small">No subject filter keywords configured for this tab yet. Add one below.</span>
+            @endforelse
+        </div>
+
+        <form method="POST" action="{{ route('shipment-leads.workflow-tabs.keywords.store', $activeTab->id) }}" class="row g-2 align-items-center mt-1">
+            @csrf
+            <div class="col-md-5 col-sm-8">
+                <input type="text" name="keyword" class="form-control form-control-sm" style="border-radius: 8px; font-size: 0.8125rem;" placeholder="Add word or phrase to filter email subject (e.g. Price Inquiry)..." required>
+            </div>
+            <div class="col-auto">
+                <button type="submit" class="btn btn-primary btn-sm px-3" style="border-radius: 8px; font-size: 0.8125rem;">
+                    <i class="fa-solid fa-plus me-1"></i> Add Word / Phrase
+                </button>
+            </div>
+        </form>
+    </div>
+</div>
+@endif
+
 <!-- Filter Card -->
 <div class="card border-0 shadow-sm mb-3" style="border-radius: 12px;">
     <div class="card-body p-3">
         <form method="GET" action="{{ route('shipment-leads.leads.index') }}" class="row g-2 align-items-center">
+            @if(request()->filled('tab'))
+                <input type="hidden" name="tab" value="{{ request('tab') }}">
+            @endif
             <div class="col-lg-3 col-md-4">
                 <div class="input-group input-group-sm">
                     <span class="input-group-text bg-white border-end-0 text-muted" style="border-radius: 8px 0 0 8px;">
@@ -54,7 +116,7 @@
                     <i class="fa-solid fa-filter me-1" style="font-size: 0.75rem;"></i> Filter
                 </button>
                 @if(request()->hasAny(['search', 'email_account_id', 'is_read', 'reply_status', 'lead_status', 'shipment_type', 'sort']))
-                    <a href="{{ route('shipment-leads.leads.index') }}" class="btn btn-outline-secondary btn-sm px-2" style="border-radius: 8px;" title="Reset Filters">
+                    <a href="{{ request()->filled('tab') ? route('shipment-leads.leads.index', ['tab' => request('tab')]) : route('shipment-leads.leads.index') }}" class="btn btn-outline-secondary btn-sm px-2" style="border-radius: 8px;" title="Reset Filters">
                         <i class="fa-solid fa-rotate-left" style="font-size: 0.75rem;"></i>
                     </a>
                 @endif

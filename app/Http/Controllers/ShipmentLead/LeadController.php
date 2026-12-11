@@ -9,6 +9,7 @@ use App\Models\ShipmentLead\ExcludedDomain;
 use App\Models\ShipmentLead\Lead;
 use App\Models\ShipmentLead\LeadNote;
 use App\Models\ShipmentLead\VendorQuote;
+use App\Models\ShipmentLead\WorkflowTab;
 use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -49,6 +50,18 @@ class LeadController extends Controller
                 $query->where('is_read', true);
             } elseif ($request->is_read === 'unread' || $request->is_read === '0') {
                 $query->where('is_read', false);
+            }
+        }
+
+        $activeTab = null;
+        if ($request->filled('tab')) {
+            $activeTab = WorkflowTab::with(['keywords', 'activeKeywords'])
+                ->where('slug', $request->tab)
+                ->first();
+
+            if ($activeTab) {
+                $tabKeywords = $activeTab->activeKeywords->pluck('keyword')->all();
+                $query->matchingTabKeywords($tabKeywords);
             }
         }
 
@@ -94,7 +107,7 @@ class LeadController extends Controller
         $stages = Lead::STAGES;
         $categories = Lead::CATEGORIES;
 
-        return view('shipment_leads.leads.index', compact('leads', 'accounts', 'users', 'stages', 'categories'));
+        return view('shipment_leads.leads.index', compact('leads', 'accounts', 'users', 'stages', 'categories', 'activeTab'));
     }
 
     public function show($id)

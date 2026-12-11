@@ -348,7 +348,7 @@
                 </a>
             </li>
             <li>
-                <a href="{{ route('shipment-leads.leads.index') }}" class="nav-link {{ request()->routeIs('shipment-leads.leads.index') && !request()->has('reply_status') && !request()->has('lead_status') ? 'active' : '' }}">
+                <a href="{{ route('shipment-leads.leads.index') }}" class="nav-link {{ request()->routeIs('shipment-leads.leads.index') && !request()->has('reply_status') && !request()->has('lead_status') && !request()->has('tab') ? 'active' : '' }}">
                     <i class="fa-solid fa-layer-group"></i> All Interactions
                 </a>
             </li>
@@ -358,32 +358,21 @@
                 </a>
             </li>
 
-            <div class="sidebar-section-label">BI Workflow Steps</div>
-            <li>
-                <a href="{{ route('shipment-leads.leads.index', ['lead_status' => 'rfq']) }}" class="nav-link {{ request()->get('lead_status') === 'rfq' ? 'active' : '' }}">
-                    <i class="fa-solid fa-file-circle-question text-primary"></i> 1. RFQs
-                </a>
-            </li>
-            <li>
-                <a href="{{ route('shipment-leads.leads.index', ['lead_status' => 'quotation_sharing']) }}" class="nav-link {{ request()->get('lead_status') === 'quotation_sharing' ? 'active' : '' }}">
-                    <i class="fa-solid fa-file-invoice-dollar text-warning"></i> 2. Quotation Sharing
-                </a>
-            </li>
-            <li>
-                <a href="{{ route('shipment-leads.leads.index', ['lead_status' => 'quotation_approval']) }}" class="nav-link {{ request()->get('lead_status') === 'quotation_approval' ? 'active' : '' }}">
-                    <i class="fa-solid fa-thumbs-up text-success"></i> 3. Quotation Approval
-                </a>
-            </li>
-            <li>
-                <a href="{{ route('shipment-leads.leads.index', ['lead_status' => 'order_confirmation']) }}" class="nav-link {{ request()->get('lead_status') === 'order_confirmation' ? 'active' : '' }}">
-                    <i class="fa-solid fa-file-signature" style="color: #7c3aed;"></i> 4. Order Confirmation
-                </a>
-            </li>
-            <li>
-                <a href="{{ route('shipment-leads.leads.index', ['lead_status' => 'order_updates']) }}" class="nav-link {{ request()->get('lead_status') === 'order_updates' ? 'active' : '' }}">
-                    <i class="fa-solid fa-truck-fast" style="color: #0f766e;"></i> 5. Order Updates
-                </a>
-            </li>
+            <div class="sidebar-section-label">Email Workflow Tabs</div>
+            @php
+                $sidebarTabs = \Illuminate\Support\Facades\Schema::hasTable('workflow_tabs')
+                    ? \App\Models\ShipmentLead\WorkflowTab::getSidebarTabs()
+                    : collect();
+            @endphp
+            @foreach($sidebarTabs as $wfTab)
+                <li>
+                    <a href="{{ route('shipment-leads.leads.index', ['tab' => $wfTab->slug]) }}"
+                       class="nav-link {{ request()->get('tab') === $wfTab->slug ? 'active' : '' }}">
+                        <i class="fa-solid {{ $wfTab->icon }}" style="color: {{ $wfTab->color }};"></i>
+                        <span class="text-truncate">{{ $wfTab->name }}</span>
+                    </a>
+                </li>
+            @endforeach
 
             <div class="sidebar-section-label">Analytics &amp; Setup</div>
             <li>

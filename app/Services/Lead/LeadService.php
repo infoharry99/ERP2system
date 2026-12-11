@@ -6,6 +6,7 @@ use App\Models\ShipmentLead\Email;
 use App\Models\ShipmentLead\ExcludedDomain;
 use App\Models\ShipmentLead\ExcludedKeyword;
 use App\Models\ShipmentLead\Lead;
+use App\Models\ShipmentLead\WorkflowTab;
 use Illuminate\Support\Facades\Log;
 
 class LeadService
@@ -108,6 +109,10 @@ class LeadService
             );
 
             $isGenuineBusinessInteraction = $this->isShipmentInquiry($extracted, $subject, $bodyText);
+        }
+
+        if (!$isGenuineBusinessInteraction && WorkflowTab::subjectMatchesAnyTab($subject)) {
+            $isGenuineBusinessInteraction = true;
         }
 
         if (!$isGenuineBusinessInteraction) {
