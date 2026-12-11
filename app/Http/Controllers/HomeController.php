@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\ShipmentLead\EmailAccount;
 use App\Models\ShipmentLead\Lead;
 use App\Models\ShipmentLead\VendorQuote;
+use App\Models\ShipmentLead\WorkflowTab;
 use Carbon\Carbon;
 
 class HomeController extends Controller
@@ -31,6 +32,7 @@ class HomeController extends Controller
         $orderConfirmationCount = Lead::where('lead_status', Lead::STAGE_ORDER_CONFIRMATION)->count();
         $orderUpdatesCount = Lead::where('lead_status', Lead::STAGE_ORDER_UPDATES)->count();
         $vendorQuotesCount = VendorQuote::count();
+        $workflowTabs = WorkflowTab::getTabsWithCounts();
 
         // 14-day intake and reply trend
         $dates = [];
@@ -65,6 +67,7 @@ class HomeController extends Controller
             'orderConfirmationCount',
             'orderUpdatesCount',
             'vendorQuotesCount',
+            'workflowTabs',
             'dates',
             'leadsByDayCounts',
             'repliedByDayCounts',

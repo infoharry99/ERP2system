@@ -46,6 +46,27 @@ class WorkflowTab extends Model
     }
 
     /**
+     * Return active workflow tabs with their live matching Lead counts.
+     */
+    public static function getTabsWithCounts(): array
+    {
+        return static::getSidebarTabs()->map(function (self $tab) {
+            $keywords = $tab->activeKeywords->pluck('keyword')->all();
+            $count = Lead::matchingTabKeywords($keywords)->count();
+
+            return [
+                'id' => $tab->id,
+                'slug' => $tab->slug,
+                'name' => $tab->name,
+                'icon' => $tab->icon,
+                'color' => $tab->color,
+                'keywords_count' => count($keywords),
+                'count' => $count,
+            ];
+        })->all();
+    }
+
+    /**
      * Check if a subject string matches a given keyword/phrase.
      * Short tokens (<= 3 chars, like "PO") use word-boundary matching so "Proposal" does not match "PO".
      */

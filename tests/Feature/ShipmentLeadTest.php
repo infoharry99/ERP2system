@@ -818,9 +818,9 @@ class ShipmentLeadTest extends TestCase
 
         $dashRes = $this->actingAs($this->user)->get(route('shipment-leads.dashboard'));
         $dashRes->assertOk();
-        $dashRes->assertSee('Quotation Sharing');
-        $dashRes->assertSee('Order Confirmation');
-        $dashRes->assertSee('Order Updates');
+        $dashRes->assertSee('Client RFQ');
+        $dashRes->assertSee('Supplier Quotation');
+        $dashRes->assertSee('Client Order Confirmation');
 
         $poIndexRes = $this->actingAs($this->user)->get(route('shipment-leads.leads.index', ['lead_status' => Lead::STAGE_ORDER_CONFIRMATION]));
         $poIndexRes->assertOk();

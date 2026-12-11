@@ -101,39 +101,30 @@
     </div>
 </div>
 
-<!-- 5-Step BI Manager Funnel -->
+<!-- 11-Tab Email Workflow Overview -->
 <div class="card card-modern shadow-sm mb-3 p-3">
     <div class="d-flex flex-wrap justify-content-between align-items-center mb-2.5">
         <div>
             <h6 class="m-0 fw-bold text-dark" style="font-size: 0.88rem;">
-                <i class="fa-solid fa-diagram-project text-primary me-1.5"></i> BI Manager 5-Step Workflow Funnel
+                <i class="fa-solid fa-diagram-project text-primary me-1.5"></i> Email Workflow Tabs Overview
             </h6>
-            <span class="text-muted" style="font-size: 0.72rem;">RFQ &rarr; Quotation Sharing &rarr; Quotation Approval &rarr; Final Order Confirmation (PO/SO) &rarr; Order Updates</span>
+            <span class="text-muted" style="font-size: 0.72rem;">Subject-filtered email workflow across all 11 business stages</span>
         </div>
-        <span class="badge bg-light text-secondary border" style="font-size: 0.7rem;">UK London Time</span>
+        <span class="badge bg-light text-secondary border" style="font-size: 0.7rem;">11 Workflow Tabs</span>
     </div>
 
-    <div class="row g-2 align-items-center text-center">
-        @php
-            $funnel = [
-                ['key' => 'rfq', 'step' => 'STEP 1', 'title' => 'RFQ', 'sub' => 'Requests for quote', 'count' => $rfqCount, 'bg' => '#f0f9ff', 'border' => '#bae6fd', 'color' => '#0284c7', 'icon' => 'fa-file-circle-question'],
-                ['key' => 'quotation_sharing', 'step' => 'STEP 2', 'title' => 'Quotation Sharing', 'sub' => 'Offers shared', 'count' => $quotationSharingCount, 'bg' => '#fffbeb', 'border' => '#fde68a', 'color' => '#d97706', 'icon' => 'fa-file-invoice-dollar'],
-                ['key' => 'quotation_approval', 'step' => 'STEP 3', 'title' => 'Quotation Approval', 'sub' => 'Accepted quotes', 'count' => $quotationApprovalCount, 'bg' => '#ecfdf5', 'border' => '#a7f3d0', 'color' => '#059669', 'icon' => 'fa-thumbs-up'],
-                ['key' => 'order_confirmation', 'step' => 'STEP 4', 'title' => 'Order Confirmation', 'sub' => 'PO & SO confirmed', 'count' => $orderConfirmationCount, 'bg' => '#f5f3ff', 'border' => '#ddd6fe', 'color' => '#7c3aed', 'icon' => 'fa-file-signature'],
-                ['key' => 'order_updates', 'step' => 'STEP 5', 'title' => 'Order Updates', 'sub' => 'Dispatch & payment', 'count' => $orderUpdatesCount, 'bg' => '#f0fdfa', 'border' => '#99f6e4', 'color' => '#0f766e', 'icon' => 'fa-truck-fast'],
-            ];
-        @endphp
-        @foreach($funnel as $step)
-            <div class="col-lg col-md-4 col-6">
-                <a href="{{ route('shipment-leads.leads.index', ['lead_status' => $step['key']]) }}" class="text-decoration-none">
-                    <div class="p-2.5 rounded-3 border h-100" style="background: {{ $step['bg'] }}; border-color: {{ $step['border'] }} !important;">
+    <div class="row g-2 text-center">
+        @foreach($workflowTabs as $idx => $wt)
+            <div class="col-xl col-lg-3 col-md-4 col-6" style="min-width: 145px;">
+                <a href="{{ route('shipment-leads.leads.index', ['tab' => $wt['slug']]) }}" class="text-decoration-none">
+                    <div class="p-2.5 rounded-3 border h-100" style="background: #f8fafc; border-color: #e2e8f0 !important; border-top: 3px solid {{ $wt['color'] }} !important;">
                         <div class="d-flex align-items-center justify-content-between mb-1">
-                            <span class="badge bg-white border px-2 py-0.5" style="font-size: 0.65rem; font-weight: 700; color: {{ $step['color'] }};">{{ $step['step'] }}</span>
-                            <i class="fa-solid {{ $step['icon'] }}" style="font-size: 0.85rem; color: {{ $step['color'] }};"></i>
+                            <span class="badge bg-white border px-2 py-0.5" style="font-size: 0.62rem; font-weight: 700; color: {{ $wt['color'] }};">#{{ $idx + 1 }}</span>
+                            <i class="fa-solid {{ $wt['icon'] }}" style="font-size: 0.85rem; color: {{ $wt['color'] }};"></i>
                         </div>
-                        <div class="fw-bold" style="font-size: 0.7rem; text-transform: uppercase; color: {{ $step['color'] }};">{{ $step['title'] }}</div>
-                        <h4 class="fw-bold text-dark my-1">{{ number_format($step['count']) }}</h4>
-                        <span class="text-muted" style="font-size: 0.7rem;">{{ $step['sub'] }}</span>
+                        <div class="fw-bold text-truncate" style="font-size: 0.72rem; color: {{ $wt['color'] }};" title="{{ $wt['name'] }}">{{ $wt['name'] }}</div>
+                        <h4 class="fw-bold text-dark my-1">{{ number_format($wt['count']) }}</h4>
+                        <span class="text-muted" style="font-size: 0.68rem;">{{ $wt['keywords_count'] }} filter(s)</span>
                     </div>
                 </a>
             </div>
@@ -175,11 +166,11 @@
                         <span class="text-muted" style="font-size: 0.65rem; text-transform: uppercase;">Total</span>
                     </div>
                 </div>
-                <div class="w-100 mt-2.5 d-flex flex-column gap-1">
-                    @foreach($funnel as $step)
-                        <div class="d-flex justify-content-between align-items-center px-2 py-1 rounded bg-light" style="font-size: 0.74rem;">
-                            <span class="fw-semibold text-dark"><span class="d-inline-block rounded-circle me-1.5" style="width: 8px; height: 8px; background: {{ $step['color'] }};"></span> {{ $step['title'] }}</span>
-                            <span class="fw-bold" style="color: {{ $step['color'] }};">{{ number_format($step['count']) }}</span>
+                <div class="w-100 mt-2.5 d-flex flex-column gap-1" style="max-height: 155px; overflow-y: auto;">
+                    @foreach($workflowTabs as $wt)
+                        <div class="d-flex justify-content-between align-items-center px-2 py-1 rounded bg-light" style="font-size: 0.72rem;">
+                            <span class="fw-semibold text-dark text-truncate me-2"><span class="d-inline-block rounded-circle me-1.5" style="width: 8px; height: 8px; background: {{ $wt['color'] }};"></span> {{ $wt['name'] }}</span>
+                            <span class="fw-bold" style="color: {{ $wt['color'] }};">{{ number_format($wt['count']) }}</span>
                         </div>
                     @endforeach
                 </div>
@@ -262,16 +253,10 @@
     new Chart(document.getElementById('chartLeadStageConversion').getContext('2d'), {
         type: 'doughnut',
         data: {
-            labels: ['RFQ', 'Quotation Sharing', 'Quotation Approval', 'Order Confirmation', 'Order Updates'],
+            labels: {!! json_encode(array_column($workflowTabs, 'name')) !!},
             datasets: [{
-                data: [
-                    {{ (int)$rfqCount }},
-                    {{ (int)$quotationSharingCount }},
-                    {{ (int)$quotationApprovalCount }},
-                    {{ (int)$orderConfirmationCount }},
-                    {{ (int)$orderUpdatesCount }}
-                ],
-                backgroundColor: ['#0284c7', '#d97706', '#059669', '#7c3aed', '#0f766e'],
+                data: {!! json_encode(array_column($workflowTabs, 'count')) !!},
+                backgroundColor: {!! json_encode(array_column($workflowTabs, 'color')) !!},
                 borderWidth: 2,
                 borderColor: '#ffffff'
             }]

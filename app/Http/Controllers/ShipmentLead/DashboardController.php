@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\ShipmentLead\EmailAccount;
 use App\Models\ShipmentLead\Lead;
 use App\Models\ShipmentLead\VendorQuote;
+use App\Models\ShipmentLead\WorkflowTab;
 use Carbon\Carbon;
 
 class DashboardController extends Controller
@@ -28,6 +29,7 @@ class DashboardController extends Controller
         $orderConfirmationCount = Lead::where('lead_status', Lead::STAGE_ORDER_CONFIRMATION)->count();
         $orderUpdatesCount = Lead::where('lead_status', Lead::STAGE_ORDER_UPDATES)->count();
         $vendorQuotesCount = VendorQuote::count();
+        $workflowTabs = WorkflowTab::getTabsWithCounts();
 
         $unrepliedLeads = Lead::where('reply_status', 'not_replied')
             ->with(['account', 'assignedUser'])
@@ -77,6 +79,7 @@ class DashboardController extends Controller
             'orderConfirmationCount',
             'orderUpdatesCount',
             'vendorQuotesCount',
+            'workflowTabs',
             'unrepliedLeads',
             'recentLeads',
             'dates',
