@@ -28,7 +28,7 @@
     </div>
 </div>
 
-<!-- 5-Step Interactive BI Manager Progress Stepper -->
+<!-- 11-Tab Interactive BI Manager Workflow Stage -->
 <div class="card border-0 shadow-sm mb-3">
     <div class="card-body p-3">
         <div class="d-flex justify-content-between align-items-center mb-2">
@@ -38,23 +38,31 @@
             </span>
         </div>
         <div class="row g-2">
-            @foreach($stages as $stageKey => $meta)
-                @php $isCurrent = $lead->lead_status === $stageKey; @endphp
-                <div class="col-lg col-md-4 col-6">
+            @foreach($workflowTabs as $wfTab)
+                @php
+                    $matchesSubject = false;
+                    foreach ($wfTab->activeKeywords as $kw) {
+                        if (\App\Models\ShipmentLead\WorkflowTab::subjectMatchesKeyword((string) $lead->email_subject, $kw->keyword)) {
+                            $matchesSubject = true;
+                            break;
+                        }
+                    }
+                    $isCurrent = $lead->lead_status === $wfTab->slug || $matchesSubject;
+                @endphp
+                <div class="col-xl-3 col-lg-4 col-md-4 col-6">
                     <form action="{{ route('shipment-leads.leads.update-status', $lead->id) }}" method="POST">
                         @csrf
                         @method('PATCH')
-                        <input type="hidden" name="lead_status" value="{{ $stageKey }}">
-                        <button type="submit" class="btn w-100 text-start p-2 rounded-3 border" style="background-color: {{ $isCurrent ? $meta['bg'] : '#f8fafc' }}; border-color: {{ $isCurrent ? $meta['color'] : '#e2e8f0' }} !important;">
+                        <input type="hidden" name="lead_status" value="{{ $wfTab->slug }}">
+                        <button type="submit" class="btn w-100 text-start p-2 rounded-3 border" style="background-color: {{ $isCurrent ? '#f0f9ff' : '#f8fafc' }}; border-color: {{ $isCurrent ? $wfTab->color : '#e2e8f0' }} !important;">
                             <div class="d-flex align-items-center justify-content-between">
-                                <span class="fw-bold" style="font-size: 0.72rem; color: {{ $isCurrent ? $meta['color'] : '#475569' }};">
-                                    <i class="fa-solid {{ $meta['icon'] }} me-1"></i>{{ $meta['short'] }}
+                                <span class="fw-bold text-truncate" style="font-size: 0.72rem; color: {{ $isCurrent ? $wfTab->color : '#475569' }};">
+                                    <i class="fa-solid {{ $wfTab->icon }} me-1"></i>{{ $wfTab->name }}
                                 </span>
                                 @if($isCurrent)
-                                    <i class="fa-solid fa-circle-check" style="color: {{ $meta['color'] }}; font-size: 0.75rem;"></i>
+                                    <i class="fa-solid fa-circle-check" style="color: {{ $wfTab->color }}; font-size: 0.75rem;"></i>
                                 @endif
                             </div>
-                            <div class="text-muted text-truncate mt-0.5" style="font-size: 0.65rem;">{{ $meta['description'] }}</div>
                         </button>
                     </form>
                 </div>
@@ -105,9 +113,9 @@
                     <label class="form-label small fw-bold">BI Manager Stage:</label>
                     <div class="input-group input-group-sm">
                         <select name="lead_status" class="form-select">
-                            @foreach($stages as $key => $meta)
-                                <option value="{{ $key }}" {{ $lead->lead_status === $key ? 'selected' : '' }}>
-                                    {{ $meta['label'] }}
+                            @foreach($workflowTabs as $wfTab)
+                                <option value="{{ $wfTab->slug }}" {{ $lead->lead_status === $wfTab->slug ? 'selected' : '' }}>
+                                    {{ $wfTab->name }}
                                 </option>
                             @endforeach
                         </select>

@@ -130,8 +130,9 @@ class LeadController extends Controller
         $users = User::all();
         $stages = Lead::STAGES;
         $categories = Lead::CATEGORIES;
+        $workflowTabs = WorkflowTab::getSidebarTabs();
 
-        return view('shipment_leads.leads.show', compact('lead', 'conversation', 'users', 'stages', 'categories'));
+        return view('shipment_leads.leads.show', compact('lead', 'conversation', 'users', 'stages', 'categories', 'workflowTabs'));
     }
 
     public function updateStatus(Request $request, $id)
@@ -148,6 +149,15 @@ class LeadController extends Controller
             Lead::STAGE_QUOTATION_APPROVAL,
             Lead::STAGE_ORDER_CONFIRMATION,
             Lead::STAGE_ORDER_UPDATES,
+            'supplier_quotation',
+            'quotation_to_client',
+            'client_order',
+            'client_order_confirmation',
+            'supplier_order',
+            'supplier_order_confirmation',
+            'supplier_payments',
+            'shipment',
+            'client_payments',
         ], true)) {
             $updates['reply_status'] = 'replied';
             if (!$lead->replied_at) {

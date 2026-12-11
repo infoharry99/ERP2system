@@ -292,7 +292,24 @@ class Lead extends Model
 
     public function getStageMetaAttribute(): array
     {
-        return self::STAGES[$this->lead_status] ?? [
+        if (isset(self::STAGES[$this->lead_status])) {
+            return self::STAGES[$this->lead_status];
+        }
+
+        $wfTab = WorkflowTab::where('slug', $this->lead_status)->first();
+        if ($wfTab) {
+            return [
+                'label' => $wfTab->name,
+                'short' => $wfTab->name,
+                'description' => '',
+                'icon' => $wfTab->icon ?: 'fa-circle-dot',
+                'color' => $wfTab->color ?: '#0284c7',
+                'bg' => '#f8fafc',
+                'border' => '#cbd5e1',
+            ];
+        }
+
+        return [
             'label' => ucwords(str_replace('_', ' ', (string) ($this->lead_status ?? 'RFQ'))),
             'short' => ucwords(str_replace('_', ' ', (string) ($this->lead_status ?? 'RFQ'))),
             'description' => '',
