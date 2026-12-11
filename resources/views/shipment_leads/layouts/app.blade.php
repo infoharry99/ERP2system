@@ -63,18 +63,20 @@
 
         /* Sidebar */
         .sidebar {
-            min-height: 100vh;
+            height: 100vh;
             background-color: var(--gt-white);
             color: var(--gt-text-dark);
             width: 245px;
             position: fixed;
             top: 0;
+            bottom: 0;
             left: 0;
             z-index: 100;
             transition: all 0.3s;
             border-right: 1px solid var(--gt-blue-border);
             box-shadow: 2px 0 10px rgba(2, 132, 199, 0.05);
             overflow-y: auto;
+            overflow-x: hidden;
         }
 
         .sidebar .nav-link {
